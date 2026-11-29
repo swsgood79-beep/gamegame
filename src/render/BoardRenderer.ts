@@ -3,6 +3,7 @@ import type { SkinDef } from '../data/skins';
 import { audio } from '../core/AudioSynth';
 import { mulberry32 } from '../core/PRNG';
 import { ADJ, effectiveValue, HERO_CARD } from '../engine/Rules';
+import { previewMove, TONE_COLORS, type MovePreview } from '../engine/Preview';
 import { CARD_H, CARD_W, drawCardBack, drawCardFace, drawEmptySlot } from './CardArt';
 import { clamp01, cutRect, easeInCubic, easeOutBack, easeOutCubic, H, lerp, text, W } from './Draw';
 import { drawSprite, drawSpriteCentered } from './PixelSprites';
@@ -91,6 +92,21 @@ export class BoardRenderer {
   private celebrateT = 0;
   private heartbeatT = 0;
   hoverCell = -1;
+  private pvState: BoardSnapshot | null = null;
+  private pv = new Map<number, MovePreview>();
+
+  /** 인접 칸별 결과 미리보기 (상태가 바뀔 때만 재계산) */
+  previews(s: BoardSnapshot): Map<number, MovePreview> {
+    if (this.pvState !== s) {
+      this.pvState = s;
+      this.pv.clear();
+      for (const j of ADJ[s.heroIndex]) {
+        const p = previewMove(s, j);
+        if (p) this.pv.set(j, p);
+      }
+    }
+    return this.pv;
+  }
 
   /** 보스 등장 컷인 동안은 입력을 막는다 */
   get blocking(): boolean {
@@ -562,6 +578,32 @@ export class BoardRenderer {
         flashColor: this.heroFlashColor,
       });
       ctx.restore();
+    }
+
+    // 결과 미리보기 칩: "밟으면 어떻게 되는지"를 카드 위에 표시
+    if (opts.interactive && !a) {
+      for (const [j, pv] of this.previews(view)) {
+        const pos = cellPos(j);
+        const col = TONE_COLORS[pv.tone];
+        const blink = pv.tone === 'deadly' && Math.floor(this.time / 220) % 2 === 0;
+        ctx.font = '13px "Galmuri11 Bold", "Galmuri11", monospace';
+        const tw = Math.min(CARD_W + 4, ctx.measureText(pv.label).width + 22);
+        const cx = pos.x + CARD_W / 2;
+        const cy = pos.y + 50;
+        const lift = j === this.hoverCell ? -6 : 0;
+        cutRect(ctx, cx - tw / 2 - 3, cy - 15 + lift, tw + 6, 30, '#140d09', 4);
+        cutRect(ctx, cx - tw / 2, cy - 12 + lift, tw, 24, blink ? col.edge : col.bg, 3);
+        ctx.fillStyle = col.edge;
+        ctx.fillRect(cx - tw / 2 + 3, cy - 12 + lift, tw - 6, 2);
+        text(ctx, pv.label, cx, cy + 1 + lift, { size: 13, color: blink ? '#ffffff' : col.fg, align: 'center', font: 'koBold', outlineW: 2, maxWidth: tw - 10 });
+        if (pv.tone === 'deadly' || pv.tone === 'danger') {
+          ctx.strokeStyle = col.edge;
+          ctx.lineWidth = 3;
+          ctx.globalAlpha = 0.5 + 0.5 * Math.sin(this.time / 120);
+          ctx.strokeRect(pos.x + 2, pos.y + 2, CARD_W - 4, CARD_H - 4);
+          ctx.globalAlpha = 1;
+        }
+      }
     }
 
     // 힌트: 황금 화살표 + 반짝이는 프레임

@@ -44,6 +44,8 @@ class App implements UIContext, UIActions {
   private res = 2;
   private last = performance.now();
   private swipeStart: { x: number; y: number; inBoard: boolean } | null = null;
+  private longPressTimer: number | null = null;
+  private longPressed = false;
   private queuedDir: Dir | null = null;
 
   constructor() {
@@ -148,6 +150,19 @@ class App implements UIContext, UIActions {
       const inBoard = p.x >= BOARD_X - 10 && p.x <= BOARD_X + BOARD_W + 10 && p.y >= BOARD_Y - 10 && p.y <= BOARD_Y + BOARD_H + 10;
       this.swipeStart = { x: p.x, y: p.y, inBoard };
       this.canvas.setPointerCapture(ev.pointerId);
+      // 길게 누르기 → 카드 정보
+      this.longPressed = false;
+      if (this.longPressTimer) clearTimeout(this.longPressTimer);
+      if (inBoard && this.scene === 'GAME' && !this.ui.modalOpen && ev.button === 0) {
+        this.longPressTimer = window.setTimeout(() => {
+          const st = this.swipeStart;
+          const cur = this.ui.pointer;
+          if (st && cur.down && Math.hypot(cur.x - st.x, cur.y - st.y) < 14) {
+            this.longPressed = true;
+            this.showCardInfo(cellAt(st.x, st.y));
+          }
+        }, 420);
+      }
     });
     this.canvas.addEventListener('pointermove', (ev) => {
       const p = this.toLogical(ev);
@@ -157,6 +172,14 @@ class App implements UIContext, UIActions {
     this.canvas.addEventListener('pointerleave', () => (this.renderer.hoverCell = -1));
     this.canvas.addEventListener('pointerup', (ev) => {
       const p = this.toLogical(ev);
+      if (this.longPressTimer) clearTimeout(this.longPressTimer);
+      this.longPressTimer = null;
+      if (this.longPressed) {
+        this.longPressed = false;
+        this.swipeStart = null;
+        this.ui.pointer.down = false;
+        return;
+      }
       const consumed = this.ui.pointerUp(p.x, p.y);
       const st = this.swipeStart;
       this.swipeStart = null;
@@ -170,6 +193,12 @@ class App implements UIContext, UIActions {
         const cell = cellAt(p.x, p.y);
         if (cell >= 0) this.tryMove(cell);
       }
+    });
+    this.canvas.addEventListener('contextmenu', (ev) => {
+      ev.preventDefault();
+      if (this.scene !== 'GAME' || this.ui.modalOpen) return;
+      const p = this.toLogical(ev as PointerEvent);
+      this.showCardInfo(cellAt(p.x, p.y));
     });
     this.canvas.addEventListener('pointercancel', () => {
       this.swipeStart = null;
@@ -212,12 +241,20 @@ class App implements UIContext, UIActions {
     const e = this.engine;
     if (!e || !e.canMove() || this.inputLocked()) return;
     if (!isAdjacent(e.state.heroIndex, cell)) {
-      if (cell !== e.state.heroIndex) audio.play('denied');
+      // 멀리 있는 카드나 용사를 탭하면 정보 팝업
+      this.showCardInfo(cell);
       return;
     }
     const prev = e.state;
     const r = e.move(cell);
     if (r) this.onMoved(r, prev);
+  }
+
+  private showCardInfo(cell: number): void {
+    const e = this.engine;
+    if (!e || cell < 0 || e.phase === 'ANIMATING') return;
+    const heroSprite = e.config.mode === 'STAGE' ? classById(this.save.data.heroClass).sprite : 'hero';
+    this.ui.openCardInfo(e.state.board[cell], e.state, cell, heroSprite);
   }
 
   private onMoved(r: MoveResult, prev: BoardSnapshot): void {

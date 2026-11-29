@@ -676,6 +676,18 @@ const SPRITES: Record<string, Matrix> = {
     '.....KYyYK......',
     '.....KKKK.......',
   ],
+  claw: [
+    '....K....',
+    'K..KRK..K',
+    'KRKKRKKRK',
+    '.KRRRRRK.',
+    'KKRRWRRKK',
+    'KRRRRRRrK',
+    '.KRRRRrK.',
+    'KRKKrKKrK',
+    'K..KrK..K',
+    '....K....',
+  ],
   drop: [
     '...K...',
     '..KZK..',
@@ -743,6 +755,8 @@ SPRITES.heart_blue = recolor('heart', { R: 'B', r: 'b' });
 SPRITES.heart_grey = recolor('heart', { R: 'g', r: 'G', W: 'w' });
 SPRITES.heart_gold = recolor('heart', { R: 'Y', r: 'y', W: 'U' });
 SPRITES.skull_small = SPRITES.skull;
+SPRITES.claw_grey = recolor('claw', { R: 'g', r: 'G', W: 'w' });
+SPRITES.claw_steel = recolor('claw', { R: 'g', r: 'G', W: 'W' });
 SPRITES.locked_chest = recolor('chest', { y: 'G', Y: 'w', N: 'n', n: 'D' });
 SPRITES.hero_rogue = recolor('hero', { R: 'e', r: 'z', w: 'G', g: 'D', b: 'n', B: 'N', Y: 'g', y: 'G' });
 SPRITES.hero_cleric = recolor('hero', { R: 'Y', r: 'y', b: 'w', B: 'W', Y: 'B', y: 'b' });

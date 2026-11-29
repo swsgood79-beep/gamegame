@@ -143,11 +143,11 @@ export function drawCardFace(ctx: CanvasRenderingContext2D, card: Card, x: numbe
     case 'MIMIC':
     case 'BOSS': {
       const v = o.effValue ?? card.value;
-      badge(ctx, 'heart', String(v), bx, by, v > card.value ? '#fdba74' : '#ffffff');
+      badge(ctx, 'claw', String(v), bx, by, v > card.value ? '#fdba74' : '#ffffff');
       break;
     }
     case 'SPIKES':
-      badge(ctx, card.active ? 'heart' : 'heart_grey', `-${card.value}`, bx, by);
+      badge(ctx, card.active ? 'claw' : 'claw_grey', card.active ? `-${card.value}` : '0', bx, by);
       text(ctx, card.active ? 'ON' : 'OFF', ax + aw - 4, ay + 12, { size: 10, font: 'en', align: 'right', color: card.active ? '#fca5a5' : '#cbd5e1' });
       break;
     case 'POTION':
@@ -164,7 +164,7 @@ export function drawCardFace(ctx: CanvasRenderingContext2D, card: Card, x: numbe
       drawSpriteCentered(ctx, 'key_small', bx, by, 5);
       break;
     case 'WEAPON': {
-      badge(ctx, 'heart_gold', String(card.value), bx, by);
+      badge(ctx, 'claw_steel', String(card.value), bx, by);
       const dur = card.durability ?? 1;
       for (let i = 0; i < Math.min(dur, 5); i++) {
         ctx.fillStyle = OUTLINE;

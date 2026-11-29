@@ -31,6 +31,11 @@
 - BGM: `AudioSynth.playMusic('menu' | 'dungeon' | 'boss')` 룩어헤드 시퀀서. 사운드 버튼은 전체 → 효과음만 → OFF 3단계.
 - 메타(`src/data/meta.ts`, `MetaProgress`): 은행 골드(승리 전액/패배 절반), 대장간 4종, 직업 3종 — **스테이지 모드에만 적용**(데일리 공정성). 업적 12종, 카드 도감 22종.
 
+## v1.2 직관성
+- `src/engine/Preview.ts` `previewMove()` — applyMove를 그대로 돌려 "밟으면 결과"를 칩 라벨/톤/상세 줄로 요약. 렌더러가 인접 칸 위에 칩으로 표시(사망=빨강 점멸).
+- 배지: 몬스터/가시 = 빨간 발톱(공격·피해), 무기 = 강철 발톱(ATK), 하트 = 용사 HP/회복.
+- 카드 정보 팝업: 멀리 있는 카드 탭 · 길게 누르기 · 우클릭. HUD의 NEXT = 다음 보충 카드.
+
 ## 모바일 패키징 (Capacitor)
 ```
 npm run build

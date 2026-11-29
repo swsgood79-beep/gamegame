@@ -158,3 +158,26 @@ export const lerp = (a: number, b: number, t: number): number => a + (b - a) * t
 export function fmtNum(n: number): string {
   return Math.round(n).toLocaleString('en-US');
 }
+
+/** 한글/영문 혼합 줄바꿈 (글자 단위) */
+export function wrapText(ctx: CanvasRenderingContext2D, str: string, maxW: number, size: number, font: TextOpts['font'] = 'ko'): string[] {
+  setFont(ctx, str, size, font);
+  const out: string[] = [];
+  let line = '';
+  for (const ch of str) {
+    const test = line + ch;
+    if (ctx.measureText(test).width > maxW && line) {
+      // 가능하면 공백에서 끊기
+      const sp = line.lastIndexOf(' ');
+      if (sp > line.length * 0.5) {
+        out.push(line.slice(0, sp));
+        line = line.slice(sp + 1) + ch;
+      } else {
+        out.push(line);
+        line = ch;
+      }
+    } else line = test;
+  }
+  if (line) out.push(line);
+  return out;
+}

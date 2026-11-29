@@ -5,6 +5,7 @@ import { generateDaily, generateStage } from '../src/engine/DeckGenerator';
 import { GameEngine } from '../src/engine/GameEngine';
 import { ADJ, applyMove, computeScore, createInitialState, HERO_CARD } from '../src/engine/Rules';
 import { canClear, findBestFirstMove } from '../src/engine/Solver';
+import { previewMove } from '../src/engine/Preview';
 import type { BoardSnapshot, Card } from '../src/data/types';
 
 function stateWith(cards: Record<number, Card>, deck: Card[] = []): BoardSnapshot {
@@ -77,6 +78,18 @@ describe('Rules', () => {
     const m = applyMove(stateWith({ 3: makeCard('mimic', 'm') }), 3)!;
     expect(m.state.gold).toBe(30);
     expect(m.state.hero.hp).toBe(6);
+  });
+
+  it('preview matches real outcome', () => {
+    const s = stateWith({ 1: makeCard('goblin', 'g'), 3: makeCard('red_potion', 'p'), 5: makeCard('gold_chest', 't') }, [makeCard('chest', 'd1'), makeCard('chest', 'd2')]);
+    s.hero.weaponAtk = 3;
+    s.hero.weaponDur = 2;
+    expect(previewMove(s, 1)!.label).toBe('HP -1');
+    expect(previewMove(s, 5)!.label).toBe('+25G');
+    s.hero.hp = 1;
+    s.hero.weaponDur = 0;
+    expect(previewMove(s, 1)!.tone).toBe('deadly');
+    expect(previewMove(s, 3)!.label).toBe('HP +3');
   });
 
   it('rejects diagonal moves', () => {

@@ -11,7 +11,12 @@ import type { SaveManager } from '../core/SaveManager';
 import type { GameEngine } from '../engine/GameEngine';
 import { remainingDeck } from '../engine/Rules';
 import { drawCardBack, drawCardFace } from './CardArt';
-import { bevel, clamp01, cutRect, darkInset, easeOutBack, fmtNum, H, OUTLINE, parchmentPanel, text, W, woodPanel } from './Draw';
+import { bevel, clamp01, cutRect, darkInset, easeOutBack, fmtNum, H, OUTLINE, parchmentPanel, text, W, woodPanel, wrapText } from './Draw';
+import { CARD_H, CARD_W } from './CardArt';
+import { previewMove, TONE_COLORS } from '../engine/Preview';
+import { effectiveValue, isAdjacent } from '../engine/Rules';
+import { TYPE_COLOR, TYPE_LABEL } from '../data/cards';
+import type { BoardSnapshot, Card } from '../data/types';
 import { drawSilhouetteCentered, drawSprite, drawSpriteCentered } from './PixelSprites';
 import { HERO_CARD } from '../engine/Rules';
 import { makeCard } from '../data/cards';
@@ -57,7 +62,8 @@ type Modal =
   | { kind: 'iap'; t: number; sku: IAPProduct; resolve: (ok: boolean) => void }
   | { kind: 'result'; t: number; win: boolean }
   | { kind: 'forge'; t: number; tab: 'upgrade' | 'hero' }
-  | { kind: 'codex'; t: number; tab: 'cards' | 'ach' };
+  | { kind: 'codex'; t: number; tab: 'cards' | 'ach' }
+  | { kind: 'cardinfo'; t: number; card: Card; state: BoardSnapshot; idx: number; heroSprite: string };
 
 interface Hit {
   id: string;
@@ -193,6 +199,13 @@ export class UIManager implements MonetizationPresenter {
   openCodex(): void {
     this.open({ kind: 'codex', t: 0, tab: 'cards' });
   }
+  /** 카드 상세 정보 팝업. idx = 보드 칸 (-1 이면 다음 덱 카드) */
+  openCardInfo(card: Card, state: BoardSnapshot, idx: number, heroSprite: string): void {
+    if (card.type === 'EMPTY') return;
+    audio.play('click');
+    this.open({ kind: 'cardinfo', t: 0, card, state, idx, heroSprite });
+  }
+
   openHelp(): void {
     this.open({ kind: 'help', t: 0 });
   }
@@ -344,6 +357,9 @@ export class UIManager implements MonetizationPresenter {
         case 'codex':
           this.drawCodex(c, m);
           break;
+        case 'cardinfo':
+          this.drawCardInfo(c, m);
+          break;
       }
       c.restore();
     }
@@ -456,9 +472,22 @@ export class UIManager implements MonetizationPresenter {
     }
     for (let i = 0; i < s.hero.keys; i++) drawSprite(c, 'key_small', bx + 150 + i * 18, by + 27, 2);
 
-    // 남은 덱
-    drawCardBack(c, this.ctx.skin, 236, 72, 26, 34);
-    text(c, `x${remainingDeck(s)}`, 268, 90, { size: 12, font: 'en', color: '#fff7e6' });
+    // 다음 카드 미리보기 + 남은 덱
+    const next = s.deck[s.deckPos];
+    if (next) {
+      const col = TYPE_COLOR[next.type];
+      cutRect(c, 228, 66, 42, 50, OUTLINE, 4);
+      cutRect(c, 231, 69, 36, 44, col.border, 3);
+      c.fillStyle = col.inner;
+      c.fillRect(235, 80, 28, 29);
+      text(c, 'NEXT', 249, 75, { size: 6, font: 'en', align: 'center', outlineW: 1 });
+      const sk = next.type === 'SPIKES' ? (next.active ? 'spikes_on' : 'spikes_off') : next.spriteKey;
+      drawSpriteCentered(c, sk, 249, 95, 2);
+      this.region('hud-next', 228, 66, 42, 50, () => this.openCardInfo(next, s, -1, 'hero'));
+    } else {
+      drawCardBack(c, this.ctx.skin, 232, 72, 34, 42);
+    }
+    text(c, `x${remainingDeck(s)}`, 276, 92, { size: 11, font: 'en', color: '#fff7e6' });
 
     // 아이콘 버튼
     this.btn(c, 'hud-cal', 320, 68, 66, 46, { label: '', icon: 'calendar', iconScale: 3, color: 'wood' }, () => this.openDaily());
@@ -562,6 +591,94 @@ export class UIManager implements MonetizationPresenter {
     text(c, 'WASD/방향키 · 탭 · 스와이프로 이동', W / 2, 816, { size: 12, color: '#d6b48a', align: 'center', font: 'ko' });
     text(c, `업적 ${save.achievements.length}/${ACHIEVEMENTS.length} · 도감 ${this.ctx.meta.seenCount()}/${BESTIARY_ORDER.length}`, W / 2, 842, { size: 12, color: '#a8a29e', align: 'center', font: 'ko' });
     text(c, 'v1.1 · OFFLINE · NO EMOJI ART', W / 2, 870, { size: 8, color: '#8b6a4a', align: 'center', font: 'en' });
+  }
+
+  // ───────────────────────── 카드 정보 ─────────────────────────
+
+  private drawCardInfo(c: CanvasRenderingContext2D, m: Extract<Modal, { kind: 'cardinfo' }>): void {
+    const { card, state, idx } = m;
+    const def = CARD_DEFS[card.id];
+    woodPanel(c, 30, 110, 480, 760, '#2e1b0f');
+    // 큰 카드
+    const sc = 1.25;
+    c.save();
+    c.translate(W / 2 - (CARD_W * sc) / 2, 136);
+    c.scale(sc, sc);
+    drawCardFace(c, card, 0, 0, {
+      hero: card.type === 'HERO' ? state.hero : undefined,
+      heroSprite: m.heroSprite,
+      effValue: effectiveValue(card, state),
+      modifier: state.modifier,
+    });
+    c.restore();
+    let y = 136 + CARD_H * sc + 34;
+    const col = TYPE_COLOR[card.type];
+    text(c, card.name || TYPE_LABEL[card.type], W / 2, y, { size: 22, align: 'center', font: 'koBold', color: '#fff7e6' });
+    y += 26;
+    text(c, TYPE_LABEL[card.type], W / 2, y, { size: 10, align: 'center', font: 'en', color: col.light });
+    y += 28;
+
+    const body: string[] = [];
+    if (card.type === 'HERO') {
+      const h = state.hero;
+      body.push(`HP ${h.hp}/${h.maxHp} · 방어막 ${h.shield}`);
+      body.push(h.weaponDur > 0 ? `무기: ${h.weaponName} (ATK ${h.weaponAtk} · 내구 ${h.weaponDur})` : '무기 없음 — 몬스터 공격을 그대로 받아요');
+      if (h.keys) body.push(`열쇠 ${h.keys}개`);
+      if (h.poison) body.push(`중독 ${h.poison}턴 남음 (포션으로 해독)`);
+    } else {
+      body.push(...this.typeRule(card, state));
+      if (def?.desc) body.push(def.desc);
+    }
+    for (const line of body) {
+      for (const l of wrapText(c, line, 410, 14)) {
+        text(c, l, W / 2, y, { size: 14, align: 'center', font: 'ko', color: '#e7d7bd' });
+        y += 22;
+      }
+    }
+
+    // 밟으면?
+    y += 8;
+    if (idx >= 0 && card.type !== 'HERO') {
+      if (isAdjacent(state.heroIndex, idx)) {
+        const pv = previewMove(state, idx);
+        if (pv) {
+          const tc = TONE_COLORS[pv.tone];
+          darkInset(c, 60, y, 420, Math.max(70, 34 + pv.lines.length * 22), tc.bg, tc.edge);
+          text(c, `지금 밟으면 → ${pv.label}`, W / 2, y + 22, { size: 15, align: 'center', font: 'koBold', color: tc.fg });
+          pv.lines.slice(0, 6).forEach((l, i) => text(c, `· ${l}`, 84, y + 48 + i * 22, { size: 12, font: 'ko', color: '#fff7e6', maxWidth: 380 }));
+        }
+      } else {
+        text(c, '용사와 붙어 있지 않아 아직 이동할 수 없어요', W / 2, y + 16, { size: 13, align: 'center', font: 'ko', color: '#a8a29e' });
+      }
+    } else if (idx === -1) {
+      text(c, '용사가 칸을 떠나면 이 카드가 그 자리에 나와요', W / 2, y + 16, { size: 13, align: 'center', font: 'ko', color: '#fde68a' });
+    }
+    this.btn(c, 'info-close', 170, 796, 200, 56, { label: '닫기', color: 'red', size: 16 }, () => this.closeModal(m));
+  }
+
+  /** 카드 타입별 한 줄 규칙 설명 (현재 수치 반영) */
+  private typeRule(card: Card, s: BoardSnapshot): string[] {
+    const v = effectiveValue(card, s);
+    switch (card.type) {
+      case 'MONSTER':
+      case 'MIMIC':
+      case 'BOSS':
+        return [`공격력 ${v} — 받는 피해 = 공격력 − 무기 ATK`, '싸우면 무기 내구도가 1 줄어요'];
+      case 'WEAPON':
+        return [`ATK ${card.value} · 내구 ${card.durability ?? 1} — 밟으면 지금 무기와 교체`];
+      case 'POTION':
+        return s.modifier === 'NO_HEALING' ? [`오늘은 회복 대신 방어막 +${card.value}`] : [`HP +${v} 회복 (최대 HP까지)`];
+      case 'ARMOR':
+        return [`방어막 +${card.value} (최대 6)`];
+      case 'KEY':
+        return ['열쇠 +1 (최대 3)'];
+      case 'SPIKES':
+        return [card.active ? `지금 ON — 밟으면 HP -${card.value}` : '지금 OFF — 안전하게 통과', '매 턴 ON/OFF가 바뀌어요'];
+      case 'TREASURE':
+        return [card.locked ? `열쇠가 있으면 +${v}G` : `골드 +${v}`];
+      default:
+        return [];
+    }
   }
 
   // ───────────────────────── 대장간 ─────────────────────────
@@ -916,7 +1033,7 @@ export class UIManager implements MonetizationPresenter {
     this.modalTitle(c, 'HOW TO PLAY', '게임 방법', 126);
     const lines: [string, string][] = [
       ['hero', '용사는 상하좌우 인접 카드로만 이동 (대각선 X)'],
-      ['goblin', '몬스터: 무기 공격력만큼 피해 상쇄, 내구도 -1'],
+      ['goblin', '몬스터: 발톱 숫자 = 공격력. 무기 ATK만큼 상쇄'],
       ['sword', '무기: 밟으면 즉시 교체 (약한 무기여도 교체!)'],
       ['potion_red', '포션: 체력 회복 (최대 10)'],
       ['spikes_on', '가시: 매 턴 ON/OFF 토글. OFF일 때 안전'],
@@ -931,10 +1048,12 @@ export class UIManager implements MonetizationPresenter {
       drawSpriteCentered(c, ic, 70, y + 2, 3);
       text(c, l, 112, y + 2, { size: 13, font: 'ko', color: '#fff7e6', maxWidth: 390 });
     });
-    text(c, '용사가 떠난 칸엔 덱에서 새 카드가 보충됩니다.', W / 2, 712, { size: 13, align: 'center', font: 'ko', color: '#fde68a' });
-    text(c, '덱을 모두 소진하고 몬스터를 전멸시키면 CLEAR!', W / 2, 740, { size: 13, align: 'center', font: 'ko', color: '#fde68a' });
-    text(c, '모든 퍼즐은 BFS 솔버로 클리어 가능성이 검증됨', W / 2, 768, { size: 12, align: 'center', font: 'ko', color: '#86efac' });
-    this.btn(c, 'help-close', 170, 800, 200, 56, { label: 'OK', color: 'green' }, () => this.closeModal());
+    text(c, '카드 위 칩 = 밟았을 때 결과 미리보기 (빨강 = 위험)', W / 2, 684, { size: 13, align: 'center', font: 'ko', color: '#86efac' });
+    text(c, '카드를 길게 누르거나 우클릭하면 상세 정보', W / 2, 708, { size: 13, align: 'center', font: 'ko', color: '#86efac' });
+    text(c, '용사가 떠난 칸엔 덱에서 새 카드가 보충됩니다.', W / 2, 736, { size: 13, align: 'center', font: 'ko', color: '#fde68a' });
+    text(c, '덱을 모두 소진하고 몬스터를 전멸시키면 CLEAR!', W / 2, 760, { size: 13, align: 'center', font: 'ko', color: '#fde68a' });
+    text(c, '모든 퍼즐은 BFS 솔버로 클리어 가능성이 검증됨', W / 2, 784, { size: 12, align: 'center', font: 'ko', color: '#86efac' });
+    this.btn(c, 'help-close', 170, 806, 200, 56, { label: 'OK', color: 'green' }, () => this.closeModal());
   }
 
   // ───────────────────────── 수익화 Mock ─────────────────────────
