@@ -568,6 +568,165 @@ const SPRITES: Record<string, Matrix> = {
     '....KKKKKKKK....',
     '................',
   ],
+  spider: [
+    '................',
+    '..K..........K..',
+    '.K.K..KKKK..K.K.',
+    'K...KKvvvvKK...K',
+    'K..KvvvvvvvvK..K',
+    '.KKvvRvvvvRvvKK.',
+    'K..KvvvvvvvvK..K',
+    'K.KKvvVVVVvvKK.K',
+    '.K.KvVVVVVVvK.K.',
+    '.K.KvVZVVZVvK.K.',
+    'K..KKvVVVVvKK..K',
+    'K...KKvvvvKK...K',
+    '.....KKZZKK.....',
+    '.......KK.......',
+    '................',
+    '................',
+  ],
+  mimic: [
+    '................',
+    '...KKKKKKKKKK...',
+    '..KvvvvvvvvvvK..',
+    '.KvVYvvvvvvYVvK.',
+    '.KvVKRvvvvRKVvK.',
+    '.KKWKWKWKWKWKKK.',
+    '.KRRRRRRRRRRRRK.',
+    '.KRrrrPPPPrrrRK.',
+    '.KKWKWKWKWKWKKK.',
+    '.KvvvvvYYvvvvvK.',
+    '.KVvvvvKYKvvvVK.',
+    '.KVvvvvvvvvvvVK.',
+    '.KYyyyyyyyyyyYK.',
+    '.KKKKKKKKKKKKKK.',
+    '................',
+    '................',
+  ],
+  lich: [
+    '...KK.KKKK.KK...',
+    '...KYKYYYYKYK...',
+    '...KYYYYYYYYK...',
+    '..KvKKKKKKKKvK..',
+    '.KvKWWWWWWWWKvK.',
+    '.KvKWKKWWKKWKvK.',
+    '.KvKWKLWWLKWKvK.',
+    '.KvKWWWKKWWWKvK.',
+    '.KvvKWKWKWKKvvK.',
+    '.KvvvKKKKKKvvvK.',
+    'KvVvvvvvvvvvvVvK',
+    'KvVvvvvLLvvvvVvK',
+    'KvVvvvLZZLvvvVvK',
+    '.KvvvvvLLvvvvvK.',
+    '..KvvvvvvvvvvK..',
+    '...KKKKKKKKKK...',
+  ],
+  golem: [
+    '................',
+    '....KKKKKKKK....',
+    '...KgggggggGK...',
+    '...KgCKggKCgK...',
+    '...KgggggggGK...',
+    '..KKKgGGGgKKKK..',
+    '.KggKKKKKKKKggK.',
+    'KgggGgggggggGggK',
+    'KgEgGggggzggGgEK',
+    'KgggKgggggggKggK',
+    '.KKKKgggggggKKK.',
+    '....KgGKKGggK...',
+    '....KggK.KggK...',
+    '...KggGK.KGggK..',
+    '...KKKKK.KKKKK..',
+    '................',
+  ],
+  armor: [
+    '................',
+    '..KKK......KKK..',
+    '.KNNNKKKKKKNNNK.',
+    '.KNnNNNNNNNNnNK.',
+    '.KNnNNKKKKNNnNK.',
+    '..KKNNNNNNNNKK..',
+    '...KNNyNNyNNK...',
+    '...KNNNNNNNNK...',
+    '...KNNyNNyNNK...',
+    '...KNNNNNNNNK...',
+    '...KnNNNNNNnK...',
+    '...KYYYYYYYYK...',
+    '...KnnnnnnnnK...',
+    '....KKKKKKKK....',
+    '................',
+    '................',
+  ],
+  key: [
+    '................',
+    '................',
+    '.....KKKK.......',
+    '....KYYYYK......',
+    '...KYUKKYyK.....',
+    '...KYK..KyK.....',
+    '...KYK..KyK.....',
+    '...KYyKKyyK.....',
+    '....KyyyyK......',
+    '.....KYyK.......',
+    '.....KYyK.......',
+    '.....KYyKKK.....',
+    '.....KYyYYK.....',
+    '.....KYyKK......',
+    '.....KYyYK......',
+    '.....KKKK.......',
+  ],
+  drop: [
+    '...K...',
+    '..KZK..',
+    '.KZLZK.',
+    'KZLZZzK',
+    'KZZZZzK',
+    'KzZZzzK',
+    '.KzzzK.',
+    '..KKK..',
+  ],
+  key_small: [
+    '.KKK....',
+    'KYUYK...',
+    'KY.YKKKK',
+    'KYYYYYYK',
+    '.KKK.KYK',
+    '.....KK.',
+  ],
+  note: [
+    '....KKKK',
+    '....KWWK',
+    '....KWKK',
+    '....KK..',
+    '....KK..',
+    '.KKKKK..',
+    'KWWWWK..',
+    'KWWWWK..',
+    '.KKKK...',
+  ],
+  anvil: [
+    'KKKKKKKKKK..',
+    'KwwwwwwwwgKK',
+    '.KggggggggGK',
+    '..KKgggGKKK.',
+    '....KggK....',
+    '...KgggGK...',
+    '..KGGGGGGK..',
+    '..KKKKKKKK..',
+  ],
+  book: [
+    'KKKKKKKKKK',
+    'KrRRRRRRRK',
+    'KrRYYYYRRK',
+    'KrRRRRRRRK',
+    'KrRRYYRRRK',
+    'KrRRRRRRRK',
+    'KrRRRRRRRK',
+    'KrWWWWWWWK',
+    'KKKKKKKKKK',
+  ],
+
 };
 
 /** 팔레트 치환으로 만드는 파생 스프라이트 */
@@ -584,10 +743,13 @@ SPRITES.heart_blue = recolor('heart', { R: 'B', r: 'b' });
 SPRITES.heart_grey = recolor('heart', { R: 'g', r: 'G', W: 'w' });
 SPRITES.heart_gold = recolor('heart', { R: 'Y', r: 'y', W: 'U' });
 SPRITES.skull_small = SPRITES.skull;
+SPRITES.locked_chest = recolor('chest', { y: 'G', Y: 'w', N: 'n', n: 'D' });
+SPRITES.hero_rogue = recolor('hero', { R: 'e', r: 'z', w: 'G', g: 'D', b: 'n', B: 'N', Y: 'g', y: 'G' });
+SPRITES.hero_cleric = recolor('hero', { R: 'Y', r: 'y', b: 'w', B: 'W', Y: 'B', y: 'b' });
 
 const cache = new Map<string, HTMLCanvasElement>();
 
-function bake(key: string): HTMLCanvasElement | null {
+function bake(key: string, silhouette = false): HTMLCanvasElement | null {
   const m = SPRITES[key];
   if (!m) return null;
   const h = m.length;
@@ -601,7 +763,7 @@ function bake(key: string): HTMLCanvasElement | null {
     for (let x = 0; x < row.length; x++) {
       const ch = row[x];
       if (ch === '.' || ch === ' ') continue;
-      c.fillStyle = PALETTE[ch] ?? '#ff00ff';
+      c.fillStyle = silhouette ? (ch === 'K' ? '#0b0705' : '#2a1810') : PALETTE[ch] ?? '#ff00ff';
       c.fillRect(x, y, 1, 1);
     }
   }
@@ -630,6 +792,19 @@ export function drawSprite(ctx: CanvasRenderingContext2D, key: string, x: number
   const cv = spriteCanvas(key);
   if (!cv) return;
   ctx.drawImage(cv, Math.round(x), Math.round(y), cv.width * scale, cv.height * scale);
+}
+
+/** 미발견 도감용 실루엣 */
+export function drawSilhouetteCentered(ctx: CanvasRenderingContext2D, key: string, cx: number, cy: number, scale: number): void {
+  const ck = `__sil_${key}`;
+  let cv = cache.get(ck);
+  if (!cv) {
+    const baked = bake(key, true);
+    if (!baked) return;
+    cv = baked;
+    cache.set(ck, cv);
+  }
+  ctx.drawImage(cv, Math.round(cx - (cv.width * scale) / 2), Math.round(cy - (cv.height * scale) / 2), cv.width * scale, cv.height * scale);
 }
 
 /** 중심 좌표 기준 렌더링 */

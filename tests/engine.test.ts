@@ -50,6 +50,35 @@ describe('Rules', () => {
     expect(r.state.board[0].active).toBe(true);
   });
 
+  it('spider poisons, poison ticks next turn, potion cures', () => {
+    const s = stateWith({ 1: makeCard('spider', 'sp') }, [makeCard('chest', 'a'), makeCard('chest', 'b'), makeCard('red_potion', 'p')]);
+    const r1 = applyMove(s, 1)!;
+    expect(r1.state.hero.hp).toBe(7);
+    expect(r1.state.hero.poison).toBe(3);
+    const r2 = applyMove(r1.state, 4)!; // chest
+    expect(r2.state.hero.hp).toBe(6);
+    expect(r2.state.hero.poison).toBe(2);
+  });
+
+  it('locked chest needs a key', () => {
+    const s = stateWith({ 1: makeCard('locked_chest', 'l'), 3: makeCard('key', 'k') });
+    expect(applyMove(s, 1)!.state.gold).toBe(0);
+    const withKey = applyMove(s, 3)!.state;
+    expect(withKey.hero.keys).toBe(1);
+  });
+
+  it('golem breaks weapon, mimic pays gold', () => {
+    const golem = makeCard('golem', 'g');
+    const s = stateWith({ 1: golem, 3: makeCard('mimic', 'm') });
+    s.hero.weaponAtk = 5;
+    s.hero.weaponDur = 3;
+    const r = applyMove(s, 1)!;
+    expect(r.state.hero.weaponDur).toBe(0);
+    const m = applyMove(stateWith({ 3: makeCard('mimic', 'm') }), 3)!;
+    expect(m.state.gold).toBe(30);
+    expect(m.state.hero.hp).toBe(6);
+  });
+
   it('rejects diagonal moves', () => {
     expect(applyMove(stateWith({}), 0)).toBeNull();
   });

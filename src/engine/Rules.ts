@@ -1,5 +1,5 @@
-import { BOSS_GOLD_BONUS, EMPTY_CARD, SHIELD_CAP } from '../data/cards';
-import type { BoardSnapshot, Card, GameEvent, MoveResult } from '../data/types';
+import { BOSS_GOLD_BONUS, EMPTY_CARD, isHostile, KEY_CAP, SHIELD_CAP } from '../data/cards';
+import type { BoardSnapshot, Card, GameEvent, HeroStats, MoveResult, RunBonus } from '../data/types';
 
 /** 순수 규칙 모듈 — GameEngine(실제 플레이)과 Solver(탐색)가 동일한 정산 로직을 공유한다. */
 
@@ -30,28 +30,57 @@ export function neighborInDir(i: number, dir: Dir): number {
 
 /** 런타임 모디파이어(탐욕의 저주 누적치)까지 반영한 카드의 실제 수치 */
 export function effectiveValue(card: Card, s: BoardSnapshot): number {
-  if (card.type === 'MONSTER' || card.type === 'BOSS') return card.value + s.greedStacks;
+  if (isHostile(card.type)) return card.value + s.greedStacks;
+  if (card.type === 'POTION' && s.modifier !== 'NO_HEALING') return card.value + s.bonus.potion;
+  if (card.type === 'TREASURE') return goldWithBonus(card.value, s.bonus);
   return card.value;
 }
 
-export function createInitialState(deck: Card[], modifier: BoardSnapshot['modifier'], maxHp: number): BoardSnapshot {
+export function goldWithBonus(v: number, b: RunBonus): number {
+  return b.goldPct ? Math.floor((v * (100 + b.goldPct)) / 100) : v;
+}
+
+export interface StartOptions {
+  maxHp: number;
+  bonus?: RunBonus;
+  weapon?: { atk: number; dur: number; name: string; sprite: string } | null;
+  shield?: number;
+}
+
+export const NO_BONUS: RunBonus = { potion: 0, goldPct: 0 };
+
+export function freshHero(maxHp: number): HeroStats {
+  return { hp: maxHp, maxHp, weaponAtk: 0, weaponDur: 0, weaponName: '', weaponSprite: '', shield: 0, keys: 0, poison: 0 };
+}
+
+export function createInitialState(deck: Card[], modifier: BoardSnapshot['modifier'], start: number | StartOptions): BoardSnapshot {
+  const o: StartOptions = typeof start === 'number' ? { maxHp: start } : start;
   const board: Card[] = [];
   let pos = 0;
   for (let i = 0; i < 9; i++) {
     if (i === 4) board.push(HERO_CARD);
     else board.push(deck[pos++] ?? EMPTY_CARD);
   }
+  const hero = freshHero(o.maxHp);
+  if (o.weapon) {
+    hero.weaponAtk = o.weapon.atk;
+    hero.weaponDur = o.weapon.dur;
+    hero.weaponName = o.weapon.name;
+    hero.weaponSprite = o.weapon.sprite;
+  }
+  hero.shield = Math.min(SHIELD_CAP, o.shield ?? 0);
   return {
     board,
     deck,
     deckPos: pos,
     heroIndex: 4,
-    hero: { hp: maxHp, maxHp, weaponAtk: 0, weaponDur: 0, weaponName: '', weaponSprite: '', shield: 0 },
+    hero,
     gold: 0,
     turn: 0,
     monstersSlain: 0,
     greedStacks: 0,
     modifier,
+    bonus: o.bonus ?? NO_BONUS,
   };
 }
 
@@ -61,7 +90,7 @@ export function remainingDeck(s: BoardSnapshot): number {
 
 export function monstersOnBoard(s: BoardSnapshot): number {
   let n = 0;
-  for (const c of s.board) if (c.type === 'MONSTER' || c.type === 'BOSS') n++;
+  for (const c of s.board) if (isHostile(c.type)) n++;
   return n;
 }
 
@@ -83,7 +112,7 @@ export function applyMove(s: BoardSnapshot, to: number): MoveResult | null {
   let slain = s.monstersSlain;
   const events: GameEvent[] = [];
 
-  const hurt = (amount: number, source: 'monster' | 'boss' | 'spikes' | 'poison', useShield = true) => {
+  const hurt = (amount: number, source: 'monster' | 'boss' | 'spikes' | 'poison' | 'venom', useShield = true): number => {
     let absorbed = 0;
     if (useShield && hero.shield > 0) {
       absorbed = Math.min(hero.shield, amount);
@@ -92,6 +121,7 @@ export function applyMove(s: BoardSnapshot, to: number): MoveResult | null {
     const real = amount - absorbed;
     hero.hp -= real;
     events.push({ kind: 'damage', amount: real, source, absorbed });
+    return real;
   };
   const gainGold = (amount: number) => {
     gold += amount;
@@ -101,29 +131,42 @@ export function applyMove(s: BoardSnapshot, to: number): MoveResult | null {
       events.push({ kind: 'curse', stacks: greed });
     }
   };
+  const breakWeapon = () => {
+    events.push({ kind: 'weaponBreak', name: hero.weaponName });
+    hero.weaponAtk = 0;
+    hero.weaponDur = 0;
+    hero.weaponName = '';
+    hero.weaponSprite = '';
+  };
 
   switch (target.type) {
     case 'MONSTER':
-    case 'BOSS': {
+    case 'BOSS':
+    case 'MIMIC': {
       const atk = target.value + greed;
       let dmg = atk;
-      if (hero.weaponDur > 0) {
+      const hadWeapon = hero.weaponDur > 0;
+      if (hadWeapon) {
         dmg = Math.max(0, atk - hero.weaponAtk);
         const blocked = atk - dmg;
         if (blocked > 0) events.push({ kind: 'block', amount: blocked });
         hero.weaponDur -= 1;
-        if (hero.weaponDur <= 0) {
-          events.push({ kind: 'weaponBreak', name: hero.weaponName });
-          hero.weaponAtk = 0;
-          hero.weaponDur = 0;
-          hero.weaponName = '';
-          hero.weaponSprite = '';
-        }
+        if (hero.weaponDur <= 0) breakWeapon();
       }
-      if (dmg > 0) hurt(dmg, target.type === 'BOSS' ? 'boss' : 'monster');
+      const real = dmg > 0 ? hurt(dmg, target.type === 'BOSS' ? 'boss' : 'monster') : 0;
+      if (target.pattern === 'POISON' && real > 0) {
+        const turns = target.type === 'BOSS' ? 4 : 3;
+        hero.poison = Math.max(hero.poison, turns);
+        events.push({ kind: 'poisoned', turns });
+      }
+      if (target.pattern === 'BREAK' && hero.weaponDur > 0) {
+        events.push({ kind: 'smash' });
+        breakWeapon();
+      }
       slain += 1;
-      events.push({ kind: 'kill', boss: target.type === 'BOSS' });
+      events.push({ kind: 'kill', boss: target.type === 'BOSS', mimic: target.type === 'MIMIC' });
       if (target.type === 'BOSS') gainGold(BOSS_GOLD_BONUS);
+      if (target.type === 'MIMIC') gainGold(target.reward ?? 30);
       break;
     }
     case 'WEAPON':
@@ -134,15 +177,29 @@ export function applyMove(s: BoardSnapshot, to: number): MoveResult | null {
       events.push({ kind: 'equip', name: target.name });
       break;
     case 'POTION':
+      if (hero.poison > 0) {
+        hero.poison = 0;
+        events.push({ kind: 'cure' });
+      }
       if (s.modifier === 'NO_HEALING') {
         const before = hero.shield;
         hero.shield = Math.min(SHIELD_CAP, hero.shield + target.value);
         events.push({ kind: 'shield', amount: hero.shield - before });
       } else {
         const before = hero.hp;
-        hero.hp = Math.min(hero.maxHp, hero.hp + target.value);
+        hero.hp = Math.min(hero.maxHp, hero.hp + target.value + s.bonus.potion);
         events.push({ kind: 'heal', amount: hero.hp - before });
       }
+      break;
+    case 'ARMOR': {
+      const before = hero.shield;
+      hero.shield = Math.min(SHIELD_CAP, hero.shield + target.value);
+      events.push({ kind: 'armor', amount: hero.shield - before });
+      break;
+    }
+    case 'KEY':
+      hero.keys = Math.min(KEY_CAP, hero.keys + 1);
+      events.push({ kind: 'key', keys: hero.keys });
       break;
     case 'SPIKES':
       if (target.active) hurt(target.value, 'spikes');
@@ -152,7 +209,13 @@ export function applyMove(s: BoardSnapshot, to: number): MoveResult | null {
       }
       break;
     case 'TREASURE':
-      gainGold(target.value);
+      if (target.locked) {
+        if (hero.keys > 0) {
+          hero.keys -= 1;
+          events.push({ kind: 'unlock' });
+          gainGold(goldWithBonus(target.value, s.bonus));
+        } else events.push({ kind: 'locked' });
+      } else gainGold(goldWithBonus(target.value, s.bonus));
       break;
     default:
       break;
@@ -182,6 +245,14 @@ export function applyMove(s: BoardSnapshot, to: number): MoveResult | null {
 
   const turn = s.turn + 1;
   if (s.modifier === 'POISON_FLOOR' && turn % 3 === 0 && hero.hp > 0) hurt(1, 'poison', false);
+  if (hero.poison > 0 && hero.hp > 0 && !(target.type === 'POTION')) {
+    // 이번 턴에 중독된 경우는 다음 턴부터 피해
+    const justPoisoned = events.some((e) => e.kind === 'poisoned');
+    if (!justPoisoned) {
+      hurt(1, 'venom', false);
+      hero.poison -= 1;
+    }
+  }
 
   const state: BoardSnapshot = {
     board,
@@ -194,6 +265,7 @@ export function applyMove(s: BoardSnapshot, to: number): MoveResult | null {
     monstersSlain: slain,
     greedStacks: greed,
     modifier: s.modifier,
+    bonus: s.bonus,
   };
   const outcome = hero.hp <= 0 ? 'DEAD' : isVictory(state) ? 'VICTORY' : 'CONTINUE';
   return { state, from, to, consumed: target, events, outcome };

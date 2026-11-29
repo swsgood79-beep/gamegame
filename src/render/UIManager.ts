@@ -1,4 +1,6 @@
-import { HERO_MAX_HP } from '../data/cards';
+import { BESTIARY_ORDER, CARD_DEFS, isHostile } from '../data/cards';
+import { ACHIEVEMENTS, FORGE, HERO_CLASSES, classById, type AchievementDef } from '../data/meta';
+import type { MetaProgress } from '../core/SaveManager';
 import { MODIFIERS, modifierById, modifierForDay, type ModifierDef } from '../data/modifiers';
 import { SKINS, skinById, type SkinDef } from '../data/skins';
 import type { GameMode } from '../data/types';
@@ -10,7 +12,7 @@ import type { GameEngine } from '../engine/GameEngine';
 import { remainingDeck } from '../engine/Rules';
 import { drawCardBack, drawCardFace } from './CardArt';
 import { bevel, clamp01, cutRect, darkInset, easeOutBack, fmtNum, H, OUTLINE, parchmentPanel, text, W, woodPanel } from './Draw';
-import { drawSprite, drawSpriteCentered } from './PixelSprites';
+import { drawSilhouetteCentered, drawSprite, drawSpriteCentered } from './PixelSprites';
 import { HERO_CARD } from '../engine/Rules';
 import { makeCard } from '../data/cards';
 
@@ -41,6 +43,8 @@ export interface UIContext {
   skin: SkinDef;
   loadingText: string;
   lastScoreWasBest: boolean;
+  lastBanked: number;
+  meta: MetaProgress;
   actions: UIActions;
 }
 
@@ -51,7 +55,9 @@ type Modal =
   | { kind: 'help'; t: number }
   | { kind: 'ad'; t: number; placement: IAAPlacement; dur: number; resolve: (ok: boolean) => void; done: boolean }
   | { kind: 'iap'; t: number; sku: IAPProduct; resolve: (ok: boolean) => void }
-  | { kind: 'result'; t: number; win: boolean };
+  | { kind: 'result'; t: number; win: boolean }
+  | { kind: 'forge'; t: number; tab: 'upgrade' | 'hero' }
+  | { kind: 'codex'; t: number; tab: 'cards' | 'ach' };
 
 interface Hit {
   id: string;
@@ -98,6 +104,7 @@ export class UIManager implements MonetizationPresenter {
   private time = 0;
   pointer = { x: 0, y: 0, down: false };
   private pressedId: string | null = null;
+  private achQueue: { def: AchievementDef; t: number }[] = [];
 
   constructor(private ctx: UIContext) {}
 
@@ -114,6 +121,12 @@ export class UIManager implements MonetizationPresenter {
   update(dt: number): void {
     this.time += dt;
     for (const m of this.modals) m.t += dt;
+    if (this.achQueue.length) {
+      const a = this.achQueue[0];
+      if (a.t === 0) audio.play('achievement');
+      a.t += dt;
+      if (a.t > 2800) this.achQueue.shift();
+    }
     if (this.toastMsg) {
       this.toastMsg.t += dt;
       if (this.toastMsg.t > 2200) this.toastMsg = null;
@@ -127,6 +140,10 @@ export class UIManager implements MonetizationPresenter {
         top.resolve(true);
       }, 250);
     }
+  }
+
+  achievement(def: AchievementDef): void {
+    this.achQueue.push({ def, t: 0 });
   }
 
   toast(msg: string): void {
@@ -169,6 +186,12 @@ export class UIManager implements MonetizationPresenter {
   }
   openShop(): void {
     this.open({ kind: 'shop', t: 0 });
+  }
+  openForge(): void {
+    this.open({ kind: 'forge', t: 0, tab: 'upgrade' });
+  }
+  openCodex(): void {
+    this.open({ kind: 'codex', t: 0, tab: 'cards' });
   }
   openHelp(): void {
     this.open({ kind: 'help', t: 0 });
@@ -315,12 +338,35 @@ export class UIManager implements MonetizationPresenter {
         case 'result':
           this.drawResult(c, m);
           break;
+        case 'forge':
+          this.drawForge(c, m);
+          break;
+        case 'codex':
+          this.drawCodex(c, m);
+          break;
       }
       c.restore();
     }
     this.layer = this.modals.length;
     if (this.ctx.scene === 'LOADING') this.drawLoading(c);
     this.drawToast(c);
+    this.drawAchievement(c);
+  }
+
+  private drawAchievement(c: CanvasRenderingContext2D): void {
+    const a = this.achQueue[0];
+    if (!a) return;
+    const t = a.t;
+    const k = t < 300 ? easeOutBack(t / 300) : t > 2450 ? 1 - clamp01((t - 2450) / 350) : 1;
+    const y = -90 + 104 * k;
+    cutRect(c, 30, y, 480, 82, OUTLINE, 6);
+    bevel(c, 33, y + 3, 474, 76, { fill: '#3b2214', light: '#facc15', dark: '#b45309', border: 4, cut: 5 });
+    drawSpriteCentered(c, a.def.icon, 76, y + 42, 3);
+    text(c, 'ACHIEVEMENT!', 116, y + 22, { size: 11, color: '#facc15', font: 'en' });
+    text(c, a.def.name, 116, y + 46, { size: 17, color: '#ffffff', font: 'koBold', maxWidth: 270 });
+    text(c, a.def.desc, 116, y + 66, { size: 11, color: '#d6b48a', font: 'ko', maxWidth: 270 });
+    drawSprite(c, 'coin', 410, y + 30, 3);
+    text(c, `+${a.def.reward}`, 440, y + 42, { size: 14, color: '#fde68a', font: 'en' });
   }
 
   private drawToast(c: CanvasRenderingContext2D): void {
@@ -328,7 +374,7 @@ export class UIManager implements MonetizationPresenter {
     const t = this.toastMsg.t;
     const a = t < 150 ? t / 150 : t > 1900 ? 1 - (t - 1900) / 300 : 1;
     c.globalAlpha = Math.max(0, a);
-    const baseY = this.modalOpen ? H - 34 : 178;
+    const baseY = this.modalOpen ? H - 24 : 178;
     const y = baseY - (t < 150 ? (1 - t / 150) * 12 : 0);
     const w = Math.min(500, Math.max(200, this.toastMsg.text.length * 15 + 40));
     cutRect(c, W / 2 - w / 2, y - 22, w, 44, OUTLINE, 5);
@@ -387,9 +433,10 @@ export class UIManager implements MonetizationPresenter {
     drawSprite(c, 'heart', 10, 76, 3);
     const bx = 44;
     const by = 78;
-    const segW = 15;
-    cutRect(c, bx - 3, by - 3, segW * 10 + 2 * 9 + 6, 26, OUTLINE, 3);
-    for (let i = 0; i < HERO_MAX_HP; i++) {
+    const maxHp = s.hero.maxHp;
+    const segW = Math.floor((168 - 2 * (maxHp - 1)) / maxHp);
+    cutRect(c, bx - 3, by - 3, segW * maxHp + 2 * (maxHp - 1) + 6, 26, OUTLINE, 3);
+    for (let i = 0; i < maxHp; i++) {
       const x = bx + i * (segW + 2);
       const filled = i < s.hero.hp;
       c.fillStyle = filled ? (s.hero.hp <= 3 && Math.floor(this.time / 250) % 2 ? '#fca5a5' : '#ef4444') : '#3b1a1a';
@@ -401,10 +448,13 @@ export class UIManager implements MonetizationPresenter {
         c.fillRect(x, by + 16, segW, 4);
       }
     }
-    text(c, `${Math.max(0, s.hero.hp)}/${s.hero.maxHp}`, bx + 85, by + 10, { size: 11, align: 'center', font: 'en', outlineW: 2 });
-    for (let i = 0; i < s.hero.shield; i++) {
-      drawSprite(c, 'shield', bx + i * 20, by + 26, 2);
+    text(c, `${Math.max(0, s.hero.hp)}/${s.hero.maxHp}`, bx + 84, by + 10, { size: 11, align: 'center', font: 'en', outlineW: 2 });
+    for (let i = 0; i < s.hero.shield; i++) drawSprite(c, 'shield', bx + i * 18, by + 26, 2);
+    if (s.hero.poison > 0) {
+      drawSprite(c, 'drop', bx + 120, by + 25, 2);
+      text(c, String(s.hero.poison), bx + 140, by + 33, { size: 9, font: 'en', color: '#bef264' });
     }
+    for (let i = 0; i < s.hero.keys; i++) drawSprite(c, 'key_small', bx + 150 + i * 18, by + 27, 2);
 
     // 남은 덱
     drawCardBack(c, this.ctx.skin, 236, 72, 26, 34);
@@ -412,8 +462,13 @@ export class UIManager implements MonetizationPresenter {
 
     // 아이콘 버튼
     this.btn(c, 'hud-cal', 320, 68, 66, 46, { label: '', icon: 'calendar', iconScale: 3, color: 'wood' }, () => this.openDaily());
-    this.btn(c, 'hud-snd', 392, 68, 66, 46, { label: '', icon: this.ctx.save.data.muted ? 'mute' : 'speaker', iconScale: 3, color: 'wood' }, () => this.ctx.actions.toggleMute());
+    this.btn(c, 'hud-snd', 392, 68, 66, 46, { label: '', icon: this.soundIcon(), iconScale: 3, color: 'wood' }, () => this.ctx.actions.toggleMute());
     this.btn(c, 'hud-home', 464, 68, 66, 46, { label: '', icon: 'home', iconScale: 3, color: 'wood' }, () => this.ctx.actions.goMenu());
+  }
+
+  private soundIcon(): string {
+    const d = this.ctx.save.data;
+    return d.muted ? 'mute' : d.musicOn ? 'note' : 'speaker';
   }
 
   private drawBanner(c: CanvasRenderingContext2D): void {
@@ -467,13 +522,13 @@ export class UIManager implements MonetizationPresenter {
     const save = this.ctx.save.data;
     const bob = Math.sin(this.time / 300) * 4;
     // 타이틀
-    woodPanel(c, 30, 40, 480, 200, '#2e1b0f');
-    text(c, '9-GRID', W / 2, 96, { size: 44, color: '#facc15', align: 'center', font: 'en', outlineW: 4, shadow: '#7a4b26' });
-    text(c, 'DUNGEON', W / 2, 152, { size: 32, color: '#fde68a', align: 'center', font: 'en', outlineW: 4 });
-    text(c, '9칸 던전 덱 퍼즐', W / 2, 204, { size: 22, color: '#fff7e6', align: 'center', font: 'koBold' });
+    woodPanel(c, 30, 26, 480, 172, '#2e1b0f');
+    text(c, '9-GRID', W / 2, 76, { size: 40, color: '#facc15', align: 'center', font: 'en', outlineW: 4, shadow: '#7a4b26' });
+    text(c, 'DUNGEON', W / 2, 124, { size: 28, color: '#fde68a', align: 'center', font: 'en', outlineW: 4 });
+    text(c, '9칸 던전 덱 퍼즐', W / 2, 166, { size: 20, color: '#fff7e6', align: 'center', font: 'koBold' });
 
     // 카드 팬
-    const sc = 0.78;
+    const sc = 0.66;
     const drawSmall = (fn: () => void, x: number, y: number) => {
       c.save();
       c.translate(x, y);
@@ -481,27 +536,154 @@ export class UIManager implements MonetizationPresenter {
       fn();
       c.restore();
     };
-    drawSmall(() => drawCardFace(c, makeCard('goblin', 'm1'), 0, 0), 40, 286);
-    drawSmall(() => drawCardFace(c, makeCard('red_potion', 'm2'), 0, 0), 382, 286);
-    drawSmall(() => drawCardFace(c, HERO_CARD, 0, 0, { hero: { hp: 10, maxHp: 10, weaponAtk: 0, weaponDur: 0, weaponName: '', weaponSprite: '', shield: 0 } }), 211, 262 + bob);
+    const cls = classById(save.heroClass);
+    drawSmall(() => drawCardFace(c, makeCard('goblin', 'm1'), 0, 0), 64, 222);
+    drawSmall(() => drawCardFace(c, makeCard('red_potion', 'm2'), 0, 0), 376, 222);
+    drawSmall(() => drawCardFace(c, HERO_CARD, 0, 0, { heroSprite: cls.sprite, hero: { hp: 10, maxHp: 10, weaponAtk: 0, weaponDur: 0, weaponName: '', weaponSprite: '', shield: 0, keys: 0, poison: 0 } }), 220, 210 + bob);
 
-    // 연속 출석 & 최고 점수
-    drawSprite(c, 'trophy', 120, 438, 3);
-    text(c, `${save.dailyStreak}일 연속`, 166, 452, { size: 16, color: '#facc15', font: 'koBold' });
-    text(c, `BEST ${fmtNum(save.bestScore)}`, 166, 474, { size: 11, color: '#fde68a', font: 'en' });
-    text(c, `STAGE ${save.highestStage}`, 420, 462, { size: 11, color: '#d6b48a', font: 'en', align: 'center' });
+    // 연속 출석 & 은행 골드
+    drawSprite(c, 'trophy', 40, 352, 3);
+    text(c, `${save.dailyStreak}일 연속`, 84, 364, { size: 14, color: '#facc15', font: 'koBold' });
+    text(c, `BEST ${fmtNum(save.bestScore)}`, 84, 386, { size: 9, color: '#fde68a', font: 'en' });
+    drawSprite(c, 'coin', 330, 358, 3);
+    text(c, `${fmtNum(save.totalGold)}G`, 362, 370, { size: 16, color: '#facc15', font: 'en' });
 
     const today = this.ctx.today;
     const mod = modifierForDay(fromYMD(today).getDay());
     const done = this.ctx.save.isCompleted(today);
-    this.btn(c, 'm-daily', 50, 510, 440, 84, { label: 'DAILY CHALLENGE', sub: `${formatYMD(today, '.')} · ${mod.name}${done ? ' · 클리어!' : ''}`, color: 'green', size: 18 }, () => this.openDaily());
-    this.btn(c, 'm-stage', 50, 606, 440, 84, { label: 'STAGE MODE', sub: `STAGE ${save.highestStage} 도전`, color: 'blue', size: 18 }, () => this.ctx.actions.startStage(save.highestStage));
-    this.btn(c, 'm-skins', 50, 702, 214, 70, { label: 'SKINS', color: 'purple', size: 16 }, () => this.openSkins());
-    this.btn(c, 'm-shop', 276, 702, 214, 70, { label: 'SHOP', color: 'gold', size: 16 }, () => this.openShop());
-    this.btn(c, 'm-help', 50, 784, 344, 62, { label: '게임 방법', color: 'wood', size: 16 }, () => this.openHelp());
-    this.btn(c, 'm-snd', 406, 784, 84, 62, { label: '', icon: save.muted ? 'mute' : 'speaker', color: 'wood' }, () => this.ctx.actions.toggleMute());
-    text(c, 'WASD/방향키 · 탭 · 스와이프로 이동', W / 2, 880, { size: 12, color: '#d6b48a', align: 'center', font: 'ko' });
-    text(c, 'v1.0 · OFFLINE · NO EMOJI ART', W / 2, 906, { size: 8, color: '#8b6a4a', align: 'center', font: 'en' });
+    this.btn(c, 'm-daily', 40, 408, 460, 78, { label: 'DAILY CHALLENGE', sub: `${formatYMD(today, '.')} · ${mod.name}${done ? ' · 클리어!' : ''}`, color: 'green', size: 18 }, () => this.openDaily());
+    this.btn(c, 'm-stage', 40, 494, 460, 78, { label: 'STAGE MODE', sub: `STAGE ${save.highestStage} · ${cls.name}`, color: 'blue', size: 18 }, () => this.ctx.actions.startStage(save.highestStage));
+    this.btn(c, 'm-forge', 40, 580, 225, 66, { label: '대장간', icon: 'anvil', iconScale: 2, color: 'red', size: 14 }, () => this.openForge());
+    this.btn(c, 'm-codex', 275, 580, 225, 66, { label: '도감·업적', icon: 'book', iconScale: 2, color: 'teal', size: 14 }, () => this.openCodex());
+    this.btn(c, 'm-skins', 40, 654, 225, 60, { label: 'SKINS', color: 'purple', size: 15 }, () => this.openSkins());
+    this.btn(c, 'm-shop', 275, 654, 225, 60, { label: 'SHOP', color: 'gold', size: 15 }, () => this.openShop());
+    this.btn(c, 'm-help', 40, 722, 366, 58, { label: '게임 방법', color: 'wood', size: 15 }, () => this.openHelp());
+    this.btn(c, 'm-snd', 416, 722, 84, 58, { label: '', icon: this.soundIcon(), color: 'wood' }, () => this.ctx.actions.toggleMute());
+    text(c, 'WASD/방향키 · 탭 · 스와이프로 이동', W / 2, 816, { size: 12, color: '#d6b48a', align: 'center', font: 'ko' });
+    text(c, `업적 ${save.achievements.length}/${ACHIEVEMENTS.length} · 도감 ${this.ctx.meta.seenCount()}/${BESTIARY_ORDER.length}`, W / 2, 842, { size: 12, color: '#a8a29e', align: 'center', font: 'ko' });
+    text(c, 'v1.1 · OFFLINE · NO EMOJI ART', W / 2, 870, { size: 8, color: '#8b6a4a', align: 'center', font: 'en' });
+  }
+
+  // ───────────────────────── 대장간 ─────────────────────────
+
+  private tabs(c: CanvasRenderingContext2D, y: number, items: [string, string][], active: string, onPick: (id: string) => void): void {
+    const w = 200;
+    const x0 = W / 2 - w - 6;
+    items.forEach(([id, label], i) => {
+      this.btn(c, `tab-${id}`, x0 + i * (w + 12), y, w, 50, { label, color: active === id ? 'gold' : 'wood', size: 14 }, () => onPick(id));
+    });
+  }
+
+  private drawForge(c: CanvasRenderingContext2D, m: Extract<Modal, { kind: 'forge' }>): void {
+    const save = this.ctx.save.data;
+    woodPanel(c, 16, 60, 508, 840, '#2e1b0f');
+    drawSpriteCentered(c, 'anvil', 90, 110, 4);
+    text(c, 'FORGE', W / 2, 104, { size: 26, color: '#facc15', align: 'center', font: 'en', outlineW: 3 });
+    text(c, '대장간 · 스테이지 모드 전용 영구 강화', W / 2, 138, { size: 12, color: '#d6b48a', align: 'center', font: 'ko' });
+    drawSprite(c, 'coin', 176, 160, 3);
+    text(c, `보유 ${fmtNum(save.totalGold)}G`, 208, 172, { size: 16, color: '#fde68a', font: 'koBold' });
+    this.tabs(c, 196, [['upgrade', '강화'], ['hero', '영웅']], m.tab, (id) => (m.tab = id as 'upgrade' | 'hero'));
+
+    if (m.tab === 'upgrade') {
+      FORGE.forEach((f, i) => {
+        const y = 266 + i * 128;
+        const lv = save.forge[f.id] ?? 0;
+        const max = lv >= f.costs.length;
+        darkInset(c, 36, y, 468, 116, '#4a2c18', '#3b2214');
+        cutRect(c, 52, y + 20, 76, 76, OUTLINE, 4);
+        c.fillStyle = '#2e1b0f';
+        c.fillRect(55, y + 23, 70, 70);
+        drawSpriteCentered(c, f.icon, 90, y + 58, f.icon === 'sword' ? 3 : 5);
+        text(c, f.name, 144, y + 30, { size: 16, font: 'koBold', color: '#fde68a' });
+        for (let k = 0; k < f.costs.length; k++) {
+          cutRect(c, 144 + k * 24, y + 46, 20, 14, OUTLINE, 2);
+          c.fillStyle = k < lv ? '#facc15' : '#3b2214';
+          c.fillRect(146 + k * 24, y + 48, 16, 10);
+        }
+        text(c, f.desc(lv), 144, y + 76, { size: 12, font: 'ko', color: '#e7d7bd', maxWidth: 190 });
+        if (!max) text(c, `→ ${f.desc(lv + 1)}`, 144, y + 96, { size: 11, font: 'ko', color: '#86efac', maxWidth: 190 });
+        const cost = max ? 0 : f.costs[lv];
+        const can = !max && save.totalGold >= cost;
+        this.btn(c, `forge-${f.id}`, 348, y + 30, 140, 58, { label: max ? 'MAX' : `${cost}G`, color: max ? 'grey' : can ? 'green' : 'grey', enabled: !max, size: 14 }, () => {
+          if (this.ctx.meta.buyForge(f.id)) {
+            audio.play('equip');
+            this.toast(`${f.name} Lv.${lv + 1}!`);
+          } else this.toast('골드가 부족해요');
+        });
+      });
+    } else {
+      HERO_CLASSES.forEach((h, i) => {
+        const y = 266 + i * 168;
+        const owned = save.unlockedClasses.includes(h.id);
+        const sel = save.heroClass === h.id;
+        darkInset(c, 36, y, 468, 154, sel ? '#4a3a18' : '#4a2c18', sel ? '#facc15' : '#3b2214');
+        cutRect(c, 52, y + 18, 110, 118, OUTLINE, 4);
+        c.fillStyle = '#f3dcae';
+        c.fillRect(55, y + 21, 104, 112);
+        drawSpriteCentered(c, h.sprite, 107, y + 77, 6);
+        text(c, h.name, 180, y + 36, { size: 20, font: 'koBold', color: '#fde68a' });
+        text(c, h.desc, 180, y + 66, { size: 12, font: 'ko', color: '#e7d7bd', maxWidth: 310 });
+        const label = sel ? '선택됨' : owned ? '선택' : `${h.cost}G 해금`;
+        this.btn(c, `cls-${h.id}`, 180, y + 88, 200, 50, { label, color: sel ? 'grey' : owned ? 'green' : save.totalGold >= h.cost ? 'gold' : 'grey', enabled: !sel, size: 14 }, () => {
+          const r = this.ctx.meta.buyOrSelectClass(h.id);
+          if (r === 'poor') this.toast('골드가 부족해요');
+          else {
+            audio.play(r === 'bought' ? 'reward' : 'equip');
+            this.toast(r === 'bought' ? `${h.name} 해금!` : `${h.name} 선택`);
+          }
+        });
+      });
+    }
+    text(c, '데일리 챌린지는 공정성을 위해 강화가 적용되지 않아요', W / 2, 790, { size: 11, color: '#a8a29e', align: 'center', font: 'ko' });
+    this.btn(c, 'forge-close', 170, 816, 200, 56, { label: 'CLOSE', color: 'red' }, () => this.closeModal(m));
+  }
+
+  // ───────────────────────── 도감 · 업적 ─────────────────────────
+
+  private drawCodex(c: CanvasRenderingContext2D, m: Extract<Modal, { kind: 'codex' }>): void {
+    const save = this.ctx.save.data;
+    woodPanel(c, 16, 40, 508, 880, '#2e1b0f');
+    drawSpriteCentered(c, 'book', 80, 90, 4);
+    text(c, m.tab === 'cards' ? 'BESTIARY' : 'ACHIEVEMENTS', W / 2 + 20, 86, { size: 20, color: '#facc15', align: 'center', font: 'en', outlineW: 3 });
+    const prog = m.tab === 'cards' ? `카드 도감 ${this.ctx.meta.seenCount()}/${BESTIARY_ORDER.length}` : `업적 ${save.achievements.length}/${ACHIEVEMENTS.length}`;
+    text(c, prog, W / 2 + 20, 116, { size: 13, color: '#d6b48a', align: 'center', font: 'ko' });
+    this.tabs(c, 138, [['cards', '도감'], ['ach', '업적']], m.tab, (id) => (m.tab = id as 'cards' | 'ach'));
+
+    if (m.tab === 'cards') {
+      const tw = 108;
+      const th = 96;
+      BESTIARY_ORDER.forEach((id, i) => {
+        const def = CARD_DEFS[id];
+        const col = i % 4;
+        const row = Math.floor(i / 4);
+        const x = 40 + col * (tw + 8);
+        const y = 202 + row * (th + 6);
+        const entry = save.bestiary[id];
+        const seen = (entry?.seen ?? 0) > 0;
+        darkInset(c, x, y, tw, th, seen ? '#4a2c18' : '#24140a', seen ? '#7a4b26' : '#2e1b0f');
+        const key = id === 'spikes' || id === 'big_spikes' ? 'spikes_on' : def.spriteKey;
+        if (seen) drawSpriteCentered(c, key, x + tw / 2, y + 40, 3);
+        else drawSilhouetteCentered(c, key, x + tw / 2, y + 40, 3);
+        text(c, seen ? def.name : '???', x + tw / 2, y + 78, { size: 11, align: 'center', font: 'ko', color: seen ? '#fff7e6' : '#6b5a4a', maxWidth: tw - 10 });
+        if (seen && isHostile(def.type)) text(c, `x${entry?.slain ?? 0}`, x + tw - 10, y + 16, { size: 8, align: 'right', font: 'en', color: '#fca5a5' });
+        this.region(`codex-${id}`, x, y, tw, th, () => this.toast(seen ? `${def.name}: ${def.desc}` : '아직 만나지 못한 카드'));
+      });
+    } else {
+      ACHIEVEMENTS.forEach((a, i) => {
+        const col = i % 2;
+        const row = Math.floor(i / 2);
+        const x = 36 + col * 238;
+        const y = 202 + row * 98;
+        const got = save.achievements.includes(a.id);
+        darkInset(c, x, y, 230, 90, got ? '#4a3a18' : '#24140a', got ? '#b45309' : '#2e1b0f');
+        if (got) drawSpriteCentered(c, a.icon, x + 34, y + 45, 3);
+        else drawSprite(c, 'lock', x + 22, y + 32, 3);
+        text(c, a.name, x + 64, y + 26, { size: 13, font: 'koBold', color: got ? '#fde68a' : '#8b7a6a', maxWidth: 156 });
+        text(c, a.desc, x + 64, y + 50, { size: 10, font: 'ko', color: got ? '#e7d7bd' : '#6b5a4a', maxWidth: 156 });
+        text(c, `+${a.reward}G`, x + 64, y + 72, { size: 9, font: 'en', color: got ? '#4ade80' : '#6b5a4a' });
+      });
+    }
+    this.btn(c, 'codex-close', 170, 850, 200, 56, { label: 'CLOSE', color: 'red' }, () => this.closeModal(m));
   }
 
   // ───────────────────────── 데일리 캘린더 모달 ─────────────────────────
@@ -847,7 +1029,8 @@ export class UIManager implements MonetizationPresenter {
     c.fillRect(76, 480, 388, 3);
     text(c, 'SCORE', 84, 504, { size: 14, font: 'en', color: '#facc15' });
     text(c, fmtNum(e.score), 456, 504, { size: 18, font: 'en', align: 'right', color: '#facc15' });
-    if (m.win && this.ctx.lastScoreWasBest) text(c, 'NEW BEST!', W / 2, 545, { size: 12, font: 'en', align: 'center', color: Math.floor(this.time / 200) % 2 ? '#4ade80' : '#facc15' });
+    if (this.ctx.lastBanked > 0) text(c, `+${this.ctx.lastBanked}G 은행 적립`, 84, 545, { size: 11, font: 'ko', color: '#fde68a' });
+    if (m.win && this.ctx.lastScoreWasBest) text(c, 'NEW BEST!', 456, 545, { size: 12, font: 'en', align: 'right', color: Math.floor(this.time / 200) % 2 ? '#4ade80' : '#facc15' });
 
     if (m.win) {
       this.btn(c, 'r-share', 60, 566, 420, 58, { label: '결과 공유', color: 'blue', size: 16 }, () => this.ctx.actions.share());

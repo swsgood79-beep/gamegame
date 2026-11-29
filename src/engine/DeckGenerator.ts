@@ -1,4 +1,4 @@
-import { HERO_MAX_HP, makeCard } from '../data/cards';
+import { BOSS_IDS, HERO_MAX_HP, makeCard } from '../data/cards';
 import { MODIFIERS, modifierForDay } from '../data/modifiers';
 import type { Card, ModifierId } from '../data/types';
 import { fromYMD, mulberry32, shuffle, type RNG } from '../core/PRNG';
@@ -14,11 +14,48 @@ export interface DeckRecipe {
   potions: string[];
   spikes: string[];
   treasure: string[];
+  extras: string[]; // 미믹, 열쇠, 잠긴 상자, 갑옷 등
+  bossPool: string[];
+}
+
+function swapOne(list: string[], from: string, to: string): boolean {
+  const i = list.indexOf(from);
+  if (i < 0) return false;
+  list[i] = to;
+  return true;
+}
+
+function removeOne(list: string[], ids: string[]): boolean {
+  for (const id of ids) {
+    const i = list.indexOf(id);
+    if (i >= 0) {
+      list.splice(i, 1);
+      return true;
+    }
+  }
+  return false;
 }
 
 /** 데일리 36장 표준 구성 */
 export function dailyRecipe(modifier: ModifierId): DeckRecipe {
+  const r = baseDailyRecipe(modifier);
+  const gentle = modifier === 'DOUBLE_DAMAGE' || modifier === 'GREED_CURSE';
+  // 확장 카드 편입 (총 장수는 유지)
+  swapOne(r.monsters, 'bat', 'spider');
+  if (!gentle) {
+    swapOne(r.monsters, 'goblin', 'spider');
+    if (removeOne(r.monsters, ['slime'])) r.extras.push('mimic');
+  } else if (modifier === 'DOUBLE_DAMAGE') removeOne(r.monsters, ['slime']);
+  if (removeOne(r.treasure, ['chest', 'gem'])) r.extras.push('locked_chest');
+  if (removeOne(r.treasure, ['chest', 'gem', 'red_potion'])) r.extras.push('key');
+  if (removeOne(r.potions, ['red_potion'])) r.extras.push('armor');
+  return r;
+}
+
+function baseDailyRecipe(modifier: ModifierId): DeckRecipe {
   return {
+    extras: [],
+    bossPool: BOSS_IDS,
     monsters: modifier === 'DOUBLE_DAMAGE' || modifier === 'GREED_CURSE'
       ? ['slime', 'slime', 'slime', 'slime', 'slime', 'slime', 'bat', 'bat', 'bat', 'goblin']
       : ['slime', 'slime', 'slime', 'slime', 'bat', 'bat', 'bat', 'goblin', 'goblin', 'goblin', 'skeleton'],
@@ -47,11 +84,15 @@ export function stageRecipe(stage: number, rng: RNG): DeckRecipe {
     r.monsterBonus = s >= 15 ? 1 : 0;
     return r;
   }
+  const extras: string[] = [];
+  if (s >= 2) extras.push('key', 'locked_chest', 'armor');
+  if (s >= 4) extras.push('mimic');
   const tiers = ['slime', 'bat', 'goblin', 'skeleton'];
   const tierMax = Math.min(3, 1 + Math.floor(s / 2));
   const monsterCount = Math.min(12, 5 + s);
   const monsters: string[] = [];
   for (let i = 0; i < monsterCount; i++) monsters.push(tiers[Math.floor(rng() * (tierMax + 1))]);
+  if (s >= 3) monsters[0] = 'spider';
   const weaponPool = s < 3 ? ['dagger', 'iron_sword'] : ['dagger', 'iron_sword', 'iron_sword', 'steel_sword'];
   const weapons: string[] = [];
   for (let i = 0; i < Math.min(5, 3 + Math.floor(s / 3)); i++) weapons.push(weaponPool[Math.floor(rng() * weaponPool.length)]);
@@ -71,6 +112,8 @@ export function stageRecipe(stage: number, rng: RNG): DeckRecipe {
     potions,
     spikes,
     treasure,
+    extras,
+    bossPool: s < 3 ? ['orc_boss'] : BOSS_IDS,
   };
 }
 
@@ -86,7 +129,7 @@ export function dailyModifier(ymd: string): ModifierId {
 /** 레시피 + 시드 → 셔플된 덱. 보스는 항상 덱의 마지막 3장 안에 배치된다. */
 export function buildDeck(seed: number, recipe: DeckRecipe, modifier: ModifierId): Card[] {
   const rng = mulberry32(seed);
-  const ids: string[] = [...recipe.monsters, ...recipe.weapons, ...recipe.potions, ...recipe.treasure];
+  const ids: string[] = [...recipe.monsters, ...recipe.weapons, ...recipe.potions, ...recipe.treasure, ...recipe.extras];
   const spikeIds = modifier === 'SPIKE_MAZE' ? [...recipe.spikes, ...recipe.spikes] : recipe.spikes;
   ids.push(...spikeIds);
   shuffle(rng, ids);
@@ -102,9 +145,11 @@ export function buildDeck(seed: number, recipe: DeckRecipe, modifier: ModifierId
   // 보스: 마지막 3장 이내의 서로 다른 위치에 삽입
   const total = cards.length + recipe.bosses;
   const slots = shuffle(rng, [total - 1, total - 2, total - 3]).slice(0, recipe.bosses).sort((a, b) => a - b);
-  for (const slot of slots) {
-    const boss = makeCard('orc_boss', `c${uidN++}`);
-    boss.value = recipe.bossValue;
+  const pool = shuffle(rng, recipe.bossPool.slice());
+  for (const [k, slot] of slots.entries()) {
+    const bossId = pool[k % pool.length];
+    const boss = makeCard(bossId, `c${uidN++}`);
+    boss.value = recipe.bossValue - (bossId === 'lich' ? 1 : 0);
     cards.splice(slot, 0, boss);
   }
 

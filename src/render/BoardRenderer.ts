@@ -53,6 +53,19 @@ interface Particle {
   size: number;
 }
 
+interface Slash {
+  x: number;
+  y: number;
+  t: number;
+  life: number;
+  big: boolean;
+}
+
+interface CutIn {
+  t: number;
+  card: Card;
+}
+
 interface MoveAnim {
   t: number;
   result: MoveResult;
@@ -72,6 +85,21 @@ export class BoardRenderer {
   private tableCache = new Map<string, HTMLCanvasElement>();
   private time = 0;
   private intro = 0; // 딜 인 연출 (0 → 1)
+  private slashes: Slash[] = [];
+  private hitStop = 0;
+  private cutIn: CutIn | null = null;
+  private celebrateT = 0;
+  private heartbeatT = 0;
+  hoverCell = -1;
+
+  /** 보스 등장 컷인 동안은 입력을 막는다 */
+  get blocking(): boolean {
+    return this.cutIn !== null && this.cutIn.t < 1100;
+  }
+
+  celebrate(): void {
+    this.celebrateT = 2600;
+  }
 
   get animating(): boolean {
     return this.anim !== null;
@@ -82,7 +110,11 @@ export class BoardRenderer {
     this.hint = null;
     this.floaters = [];
     this.particles = [];
+    this.slashes = [];
     this.heroFlash = 0;
+    this.cutIn = null;
+    this.celebrateT = 0;
+    this.hitStop = 0;
   }
 
   dealIn(): void {
@@ -134,6 +166,7 @@ export class BoardRenderer {
     this.shakeMag *= Math.pow(0.0025, dt / 1000);
     if (this.shakeMag < 0.3) this.shakeMag = 0;
     this.heroFlash = Math.max(0, this.heroFlash - dt / 260);
+    this.heartbeatT -= dt;
     if (this.hint) {
       this.hint.t -= dt;
       if (this.hint.t <= 0) this.hint = null;
@@ -148,8 +181,32 @@ export class BoardRenderer {
     }
     this.particles = this.particles.filter((p) => p.t < p.life);
 
+    for (const sl of this.slashes) sl.t += dt;
+    this.slashes = this.slashes.filter((sl) => sl.t < sl.life);
+    if (this.cutIn) {
+      this.cutIn.t += dt;
+      if (this.cutIn.t > 1500) this.cutIn = null;
+    }
+    if (this.celebrateT > 0) {
+      const before = this.celebrateT;
+      this.celebrateT -= dt;
+      if (Math.floor(before / 280) !== Math.floor(this.celebrateT / 280)) {
+        const x = 80 + Math.random() * 380;
+        const y = 220 + Math.random() * 360;
+        this.burst(x, y, ['#facc15', '#fde68a', '#22c55e', '#38bdf8', '#ef4444', '#a855f7'], 36, 0.42, 0.0006, 4);
+        audio.play('firework');
+      }
+      for (let k = 0; k < 2; k++) {
+        this.particles.push({ x: Math.random() * W, y: -10, vx: (Math.random() - 0.5) * 0.08, vy: 0.12 + Math.random() * 0.12, g: 0, t: 0, life: 4000, color: ['#facc15', '#ef4444', '#38bdf8', '#22c55e', '#f472b6'][Math.floor(Math.random() * 5)], size: 5 });
+      }
+    }
+
     if (!this.anim) return false;
     const a = this.anim;
+    if (this.hitStop > 0) {
+      this.hitStop -= dt;
+      return false;
+    }
     a.t += dt;
     if (a.t >= IMPACT_MS && !a.fired.has('impact')) {
       a.fired.add('impact');
@@ -175,6 +232,14 @@ export class BoardRenderer {
   private fireImpact(r: MoveResult): void {
     const c = this.center(r.to);
     const consumed = r.consumed;
+    const hostile = consumed.type === 'MONSTER' || consumed.type === 'BOSS' || consumed.type === 'MIMIC';
+    if (hostile) {
+      const big = consumed.type === 'BOSS';
+      this.slashes.push({ x: c.x, y: c.y, t: 0, life: big ? 300 : 200, big });
+      const dmg = r.events.find((e) => e.kind === 'damage');
+      this.hitStop = big ? 110 : dmg && dmg.kind === 'damage' && dmg.amount >= 3 ? 70 : 40;
+      audio.play('slash');
+    }
     for (const e of r.events) this.fireEvent(e, c, consumed, false);
   }
 
@@ -182,15 +247,21 @@ export class BoardRenderer {
   private fireLate(r: MoveResult): void {
     const c = this.center(r.to);
     for (const e of r.events) this.fireEvent(e, c, r.consumed, true);
+    const spawned = r.state.board[r.from];
+    if (spawned && spawned.type === 'BOSS') {
+      this.cutIn = { t: 0, card: spawned };
+      this.shake(8);
+      audio.play('bossAppear');
+    }
   }
 
   private fireEvent(e: GameEvent, c: { x: number; y: number }, consumed: Card, late: boolean): void {
-    const isLate = e.kind === 'spawn' || e.kind === 'toggleSpikes' || (e.kind === 'damage' && e.source === 'poison');
+    const isLate = e.kind === 'spawn' || e.kind === 'toggleSpikes' || (e.kind === 'damage' && (e.source === 'poison' || e.source === 'venom'));
     if (isLate !== late) return;
     switch (e.kind) {
       case 'damage': {
-        if (e.source === 'poison') {
-          this.floatText(`-${e.amount} 독`, c.x, c.y - 30, '#a3e635', 18);
+        if (e.source === 'poison' || e.source === 'venom') {
+          this.floatText(`-${e.amount} ${e.source === 'venom' ? '중독' : '독'}`, c.x, c.y - 30, '#a3e635', 18);
           this.burst(c.x, c.y + 40, ['#84cc16', '#3f6212', '#bef264'], 14, 0.15, -0.0002);
           this.heroFlash = 1;
           this.heroFlashColor = '#84cc16';
@@ -209,6 +280,35 @@ export class BoardRenderer {
         audio.play(e.source === 'boss' ? 'bossHit' : e.source === 'spikes' ? 'spikes' : 'hit');
         break;
       }
+      case 'poisoned':
+        this.floatText(`중독! ${e.turns}턴`, c.x, c.y + 40, '#a3e635', 16);
+        this.burst(c.x, c.y + 20, ['#84cc16', '#bef264'], 12, 0.2, -0.0002);
+        break;
+      case 'cure':
+        this.floatText('해독!', c.x - 30, c.y + 40, '#bef264', 15);
+        break;
+      case 'armor':
+        this.floatText(`방어막 +${e.amount}`, c.x, c.y - 20, '#5eead4', 18);
+        this.burst(c.x, c.y, ['#14b8a6', '#5eead4', '#ffffff'], 14, 0.2, -0.0002);
+        audio.play('shield');
+        break;
+      case 'key':
+        this.floatText(`열쇠 ${e.keys}/3`, c.x, c.y - 30, '#f9a8d4', 18);
+        this.burst(c.x, c.y, ['#facc15', '#f472b6'], 10, 0.25, 0.0008);
+        audio.play('key');
+        break;
+      case 'unlock':
+        this.floatText('찰칵!', c.x - 20, c.y + 30, '#fde68a', 16);
+        audio.play('unlock');
+        break;
+      case 'locked':
+        this.floatText('열쇠가 없다...', c.x, c.y - 30, '#cbd5e1', 15);
+        audio.play('denied');
+        break;
+      case 'smash':
+        this.floatText('무기 분쇄!', c.x, c.y + 50, '#fb7185', 16);
+        this.shake(10);
+        break;
       case 'block':
         this.floatText(`막기 ${e.amount}`, c.x - 30, c.y - 54, '#e2e8f0', 14);
         this.burst(c.x, c.y - 10, ['#ffffff', '#cbd5e1', '#facc15'], 8, 0.35, 0.0004, 3);
@@ -221,6 +321,7 @@ export class BoardRenderer {
           this.shake(14);
           this.floatText('BOSS DOWN!', c.x, c.y - 70, '#facc15', 18);
         }
+        if (e.mimic) this.floatText('미믹이었다!', c.x, c.y - 70, '#d8b4fe', 16);
         break;
       }
       case 'heal':
@@ -336,7 +437,7 @@ export class BoardRenderer {
     ctx.fillRect(x + 12 + (flick > 0 ? 3 : 0), y - 3, 3, 3);
   }
 
-  render(ctx: CanvasRenderingContext2D, state: BoardSnapshot, opts: { interactive: boolean; skin: SkinDef }): void {
+  render(ctx: CanvasRenderingContext2D, state: BoardSnapshot, opts: { interactive: boolean; skin: SkinDef; heroSprite: string }): void {
     ctx.save();
     if (this.shakeMag > 0) {
       ctx.translate(Math.round((Math.random() * 2 - 1) * this.shakeMag), Math.round((Math.random() * 2 - 1) * this.shakeMag));
@@ -361,10 +462,22 @@ export class BoardRenderer {
       if (a && i === a.result.to) {
         // 소비되는 목표 카드: 축소 + 페이드
         const k = easeInCubic(p);
+        const cons = a.result.consumed;
+        const hostile = cons.type === 'MONSTER' || cons.type === 'BOSS' || cons.type === 'MIMIC';
         if (k < 1) {
+          // 몬스터는 용사 쪽으로 달려드는 돌진 모션
+          let ox = 0;
+          let oy = 0;
+          if (hostile && a.t < IMPACT_MS) {
+            const fp = cellPos(a.result.from);
+            const lunge = Math.sin((a.t / IMPACT_MS) * Math.PI) * 0.18;
+            ox = (fp.x - pos.x) * lunge;
+            oy = (fp.y - pos.y) * lunge;
+          }
           ctx.save();
-          ctx.globalAlpha = 1 - k;
-          this.drawCardTransformed(ctx, a.result.consumed, pos.x, pos.y, 1 - k * 0.3, 1 - k * 0.3, view);
+          ctx.globalAlpha = hostile && a.t < IMPACT_MS ? 1 : 1 - k;
+          const sc = hostile && a.t < IMPACT_MS ? 1.06 : 1 - k * 0.3;
+          this.drawCardTransformed(ctx, cons, pos.x + ox, pos.y + oy, sc, sc, view);
           ctx.restore();
         }
         continue;
@@ -407,6 +520,10 @@ export class BoardRenderer {
         card = { ...card, active: !card.active };
       }
       if (card.type === 'EMPTY') continue;
+      if (!a && opts.interactive && i === this.hoverCell && ADJ[view.heroIndex].includes(i)) {
+        this.drawCardTransformed(ctx, card, pos.x, pos.y - 6, 1.04, 1.04, view);
+        continue;
+      }
       this.drawCardTransformed(ctx, card, pos.x, pos.y, 1, 1, view);
     }
 
@@ -440,6 +557,7 @@ export class BoardRenderer {
       ctx.scale((1 + lift) * introS, (1 + lift) * introS);
       drawCardFace(ctx, HERO_CARD, -CARD_W / 2, -CARD_H / 2, {
         hero: heroStats,
+        heroSprite: opts.heroSprite,
         flash: this.heroFlash,
         flashColor: this.heroFlashColor,
       });
@@ -470,6 +588,22 @@ export class BoardRenderer {
     }
     ctx.globalAlpha = 1;
 
+    // 베기 이펙트
+    for (const sl of this.slashes) {
+      const k = sl.t / sl.life;
+      const len = (sl.big ? 150 : 110) * easeOutCubic(Math.min(1, k * 2));
+      ctx.globalAlpha = 1 - k;
+      for (const [dx, col, w] of [[-14, '#fff7cc', sl.big ? 10 : 7], [8, '#ffffff', sl.big ? 6 : 4], [26, '#facc15', 3]] as const) {
+        ctx.strokeStyle = col;
+        ctx.lineWidth = w;
+        ctx.beginPath();
+        ctx.moveTo(sl.x - len / 2 + dx, sl.y - len / 2 - dx * 0.3);
+        ctx.lineTo(sl.x + len / 2 + dx, sl.y + len / 2 - dx * 0.3);
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
+
     // 플로팅 데미지 텍스트
     for (const f of this.floaters) {
       const k = f.t / f.life;
@@ -483,6 +617,52 @@ export class BoardRenderer {
     }
     ctx.globalAlpha = 1;
     ctx.restore();
+
+    // 저체력 심장박동 비네팅
+    const hp = view.hero.hp;
+    if (hp > 0 && hp <= 3) {
+      const beat = (this.time % 1000) / 1000;
+      const pulse = beat < 0.15 ? beat / 0.15 : beat < 0.3 ? 1 - (beat - 0.15) / 0.15 : 0;
+      const inten = (4 - hp) / 3;
+      const g = ctx.createRadialGradient(W / 2, H / 2, 260, W / 2, H / 2, 560);
+      g.addColorStop(0, 'rgba(180,0,0,0)');
+      g.addColorStop(1, `rgba(200,10,10,${0.18 + pulse * 0.32 * inten})`);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+      if (this.heartbeatT <= 0) {
+        audio.play('heartbeat');
+        this.heartbeatT = 1000;
+      }
+    }
+
+    if (this.cutIn) this.drawCutIn(ctx, this.cutIn);
+  }
+
+  private drawCutIn(ctx: CanvasRenderingContext2D, ci: CutIn): void {
+    const t = ci.t;
+    const inK = easeOutCubic(clamp01(t / 260));
+    const outK = t > 1150 ? easeInCubic(clamp01((t - 1150) / 350)) : 0;
+    const bandH = 220 * inK * (1 - outK);
+    const cy = 480;
+    ctx.fillStyle = `rgba(0,0,0,${0.5 * (1 - outK)})`;
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#140d09';
+    ctx.fillRect(0, cy - bandH / 2 - 6, W, bandH + 12);
+    ctx.fillStyle = '#881337';
+    ctx.fillRect(0, cy - bandH / 2, W, bandH);
+    ctx.fillStyle = '#e11d48';
+    ctx.fillRect(0, cy - bandH / 2, W, 6);
+    // 경고 줄무늬
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
+    for (let x = -40 + ((t / 4) % 40); x < W; x += 40) ctx.fillRect(x, cy - bandH / 2 + 10, 18, bandH - 20);
+    if (bandH < 120) return;
+    const slide = (1 - inK) * -300 + outK * 600;
+    drawSpriteCentered(ctx, ci.card.spriteKey, 130 + slide, cy, 9);
+    const def = ci.card;
+    text(ctx, 'BOSS 등장!', 330 - slide * 0.5, cy - 54, { size: 26, color: '#facc15', align: 'center', outlineW: 4 });
+    text(ctx, def.name, 330 - slide * 0.5, cy - 6, { size: 24, color: '#ffffff', align: 'center', font: 'koBold' });
+    const pat = def.pattern === 'POISON' ? '피격 시 중독' : def.pattern === 'BREAK' ? '전투 후 무기 파괴' : '처치 시 +50G';
+    text(ctx, `ATK ${def.value} · ${pat}`, 330 - slide * 0.5, cy + 36, { size: 14, color: '#fecdd3', align: 'center', font: 'ko' });
   }
 
   private drawCardTransformed(ctx: CanvasRenderingContext2D, card: Card, x: number, y: number, sx: number, sy: number, s: BoardSnapshot): void {

@@ -21,13 +21,13 @@ export function stateKey(s: BoardSnapshot): string {
   let sig = '';
   for (const c of s.board) sig += c.uid + (c.active ? '+' : '') + ',';
   const h = s.hero;
-  return `${s.heroIndex}|${h.hp}|${h.shield}|${h.weaponAtk}|${h.weaponDur}|${s.deckPos}|${s.greedStacks}|${sig}`;
+  return `${s.heroIndex}|${h.hp}|${h.shield}|${h.weaponAtk}|${h.weaponDur}|${h.keys}|${h.poison}|${s.deckPos}|${s.greedStacks}|${sig}`;
 }
 
 /** 휴리스틱 평가: 체력·방어막·남은 무기 가치 우선, 덱 소진 후에는 남은 몬스터 처치를 유도 */
 export function evaluate(s: BoardSnapshot): number {
   const h = s.hero;
-  let v = h.hp * 12 + h.shield * 9;
+  let v = h.hp * 12 + h.shield * 9 - h.poison * 7 + h.keys * 3;
   if (h.weaponDur > 0) v += Math.min(h.weaponAtk, 6) * Math.min(h.weaponDur, 3) * 2.5;
   v += s.gold * 0.02 + s.monstersSlain * 1.5 - s.greedStacks * 6;
   if (remainingDeck(s) <= 0) v -= monstersOnBoard(s) * 25;

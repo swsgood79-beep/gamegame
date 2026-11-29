@@ -2,7 +2,7 @@ import { TYPE_COLOR, TYPE_LABEL } from '../data/cards';
 import type { Card, HeroStats, ModifierId } from '../data/types';
 import type { SkinDef } from '../data/skins';
 import { cutRect, OUTLINE, text } from './Draw';
-import { drawSpriteCentered } from './PixelSprites';
+import { drawSprite, drawSpriteCentered } from './PixelSprites';
 
 export const CARD_W = 152;
 export const CARD_H = 182;
@@ -14,6 +14,7 @@ export interface CardDrawOpts {
   flash?: number; // 0~1 흰색/빨간 히트 플래시
   flashColor?: string;
   dim?: boolean;
+  heroSprite?: string;
 }
 
 function artBackground(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, base: string): void {
@@ -77,9 +78,20 @@ export function drawCardFace(ctx: CanvasRenderingContext2D, card: Card, x: numbe
     ctx.fillStyle = 'rgba(0,0,0,0.18)';
     ctx.fillRect(cx - 30, ay + 96, 60, 6);
   }
-  const sprite = heroSprite(card);
+  const sprite = card.type === 'HERO' && o.heroSprite ? o.heroSprite : heroSprite(card);
   const sScale = card.type === 'BOSS' ? 6 : 5;
   drawSpriteCentered(ctx, sprite, cx, ay + 50, sScale);
+  if (card.locked) drawSpriteCentered(ctx, 'lock', cx, ay + 64, 3);
+  if (card.pattern === 'POISON') {
+    drawSpriteCentered(ctx, 'drop', ax + aw - 14, ay + 16, 3);
+  } else if (card.pattern === 'BREAK') {
+    drawSpriteCentered(ctx, 'dagger', ax + aw - 18, ay + 18, 2);
+    ctx.fillStyle = '#ef4444';
+    for (let k = 0; k < 6; k++) {
+      ctx.fillRect(ax + aw - 30 + k * 4, ay + 6 + k * 4, 4, 4);
+      ctx.fillRect(ax + aw - 30 + k * 4, ay + 26 - k * 4, 4, 4);
+    }
+  }
 
   if (card.type === 'POTION' || card.type === 'TREASURE') {
     // 반짝이 픽셀
@@ -114,6 +126,13 @@ export function drawCardFace(ctx: CanvasRenderingContext2D, card: Card, x: numbe
           ctx.fillRect(ax + 5 + i * 7, ay + 45, 4, 4);
         }
       }
+      if (hs && hs.poison > 0) {
+        drawSpriteCentered(ctx, 'drop', ax + 14, ay + ah - 44, 3);
+        text(ctx, String(hs.poison), ax + 28, ay + ah - 40, { size: 10, font: 'en', color: '#bef264' });
+      }
+      if (hs && hs.keys > 0) {
+        for (let k = 0; k < hs.keys; k++) drawSprite(ctx, 'key_small', ax + aw - 30, ay + 40 + k * 16, 3);
+      }
       if (hs && hs.shield > 0) {
         drawSpriteCentered(ctx, 'shield', ax + aw - 18, ay + 20, 3);
         text(ctx, String(hs.shield), ax + aw - 18, ay + 19, { size: 10, font: 'en', align: 'center' });
@@ -121,6 +140,7 @@ export function drawCardFace(ctx: CanvasRenderingContext2D, card: Card, x: numbe
       break;
     }
     case 'MONSTER':
+    case 'MIMIC':
     case 'BOSS': {
       const v = o.effValue ?? card.value;
       badge(ctx, 'heart', String(v), bx, by, v > card.value ? '#fdba74' : '#ffffff');
@@ -132,10 +152,16 @@ export function drawCardFace(ctx: CanvasRenderingContext2D, card: Card, x: numbe
       break;
     case 'POTION':
       if (o.modifier === 'NO_HEALING') badge(ctx, 'shield', `+${card.value}`, bx, by);
-      else badge(ctx, 'heart_blue', `+${card.value}`, bx, by);
+      else badge(ctx, 'heart_blue', `+${o.effValue ?? card.value}`, bx, by);
       break;
     case 'TREASURE':
-      badge(ctx, 'coin', String(card.value), bx, by, '#ffffff');
+      badge(ctx, 'coin', String(o.effValue ?? card.value), bx, by, card.locked ? '#cbd5e1' : '#ffffff');
+      break;
+    case 'ARMOR':
+      badge(ctx, 'shield', `+${card.value}`, bx, by);
+      break;
+    case 'KEY':
+      drawSpriteCentered(ctx, 'key_small', bx, by, 5);
       break;
     case 'WEAPON': {
       badge(ctx, 'heart_gold', String(card.value), bx, by);

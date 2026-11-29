@@ -1,6 +1,6 @@
 import { HERO_MAX_HP } from '../data/cards';
 import type { BoardSnapshot, Card, GameMode, GamePhase, ModifierId, MoveResult } from '../data/types';
-import { applyMove, computeScore, createInitialState, neighborInDir, type Dir } from './Rules';
+import { applyMove, computeScore, createInitialState, neighborInDir, type Dir, type StartOptions } from './Rules';
 import { findBestFirstMove } from './Solver';
 
 export interface GameConfig {
@@ -10,6 +10,7 @@ export interface GameConfig {
   deck: Card[];
   modifier: ModifierId;
   verified: boolean;
+  start?: StartOptions; // 스테이지 모드 직업/대장간 보너스
 }
 
 function cloneSnapshot(s: BoardSnapshot): BoardSnapshot {
@@ -29,7 +30,7 @@ export class GameEngine {
 
   constructor(config: GameConfig) {
     this.config = config;
-    this.state = createInitialState(config.deck, config.modifier, HERO_MAX_HP);
+    this.state = createInitialState(config.deck, config.modifier, config.start ?? HERO_MAX_HP);
   }
 
   get score(): number {

@@ -1,4 +1,7 @@
-export type CardType = 'HERO' | 'MONSTER' | 'BOSS' | 'WEAPON' | 'POTION' | 'SPIKES' | 'TREASURE' | 'EMPTY';
+export type CardType = 'HERO' | 'MONSTER' | 'BOSS' | 'MIMIC' | 'WEAPON' | 'POTION' | 'ARMOR' | 'KEY' | 'SPIKES' | 'TREASURE' | 'EMPTY';
+
+/** 몬스터/보스 특수 패턴: POISON = 피격 시 중독, BREAK = 전투 후 무기 파괴 */
+export type CardPattern = 'NONE' | 'POISON' | 'BREAK';
 
 export type ModifierId =
   | 'NONE'
@@ -19,6 +22,9 @@ export interface Card {
   durability?: number; // WEAPON 전용 내구도
   active?: boolean; // SPIKES 전용 (true = 가시 돌출)
   spriteKey: string; // PixelSprites.ts 키
+  pattern?: CardPattern;
+  reward?: number; // MIMIC 처치 골드
+  locked?: boolean; // 잠긴 상자 (열쇠 필요)
 }
 
 export interface HeroStats {
@@ -29,6 +35,14 @@ export interface HeroStats {
   weaponName: string;
   weaponSprite: string;
   shield: number;
+  keys: number;
+  poison: number; // 남은 중독 턴
+}
+
+/** 스테이지 모드 전용 영구 보너스 (직업 + 대장간). 데일리는 항상 0 */
+export interface RunBonus {
+  potion: number;
+  goldPct: number;
 }
 
 export interface BoardSnapshot {
@@ -42,6 +56,7 @@ export interface BoardSnapshot {
   monstersSlain: number;
   greedStacks: number;
   modifier: ModifierId;
+  bonus: RunBonus;
 }
 
 export type GamePhase = 'PLAYER_TURN' | 'ANIMATING' | 'GAME_OVER' | 'VICTORY';
@@ -58,6 +73,13 @@ export interface SaveData {
   equippedSkin: string;
   unlockedSkins: string[];
   muted: boolean;
+  musicOn: boolean;
+  heroClass: string;
+  unlockedClasses: string[];
+  forge: Record<string, number>;
+  achievements: string[];
+  bestiary: Record<string, { seen: number; slain: number }>;
+  stats: { kills: number; bossKills: number; mimicKills: number; clears: number; runs: number };
   perks: {
     noAdsUnlimitedUndo: boolean;
     retroSkinBundle: boolean;
@@ -67,9 +89,16 @@ export interface SaveData {
 
 /** 한 턴 정산 중 발생한 이벤트 — 렌더러가 연출(트윈/파티클/사운드)에 사용 */
 export type GameEvent =
-  | { kind: 'damage'; amount: number; source: 'monster' | 'boss' | 'spikes' | 'poison'; absorbed: number }
+  | { kind: 'damage'; amount: number; source: 'monster' | 'boss' | 'spikes' | 'poison' | 'venom'; absorbed: number }
+  | { kind: 'poisoned'; turns: number }
+  | { kind: 'cure' }
+  | { kind: 'key'; keys: number }
+  | { kind: 'locked' }
+  | { kind: 'unlock' }
+  | { kind: 'armor'; amount: number }
+  | { kind: 'smash' }
   | { kind: 'block'; amount: number }
-  | { kind: 'kill'; boss: boolean }
+  | { kind: 'kill'; boss: boolean; mimic: boolean }
   | { kind: 'heal'; amount: number }
   | { kind: 'shield'; amount: number }
   | { kind: 'gold'; amount: number }

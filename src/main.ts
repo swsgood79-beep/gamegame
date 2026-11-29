@@ -5,11 +5,12 @@ import pressStartUrl from '@fontsource/press-start-2p/files/press-start-2p-latin
 import { audio } from './core/AudioSynth';
 import { MockMonetization } from './core/Monetization';
 import { toYMD } from './core/PRNG';
-import { SaveManager } from './core/SaveManager';
+import { MetaProgress, SaveManager, type RunSummary } from './core/SaveManager';
 import { buildShareText, copyText } from './core/Share';
 import { modifierById } from './data/modifiers';
+import { classById } from './data/meta';
 import { skinById, type SkinDef } from './data/skins';
-import type { GameMode } from './data/types';
+import type { BoardSnapshot, GameMode, MoveResult } from './data/types';
 import type { IAPProduct } from './core/Monetization';
 import { generateDaily, generateStage } from './engine/DeckGenerator';
 import { GameEngine } from './engine/GameEngine';
@@ -30,7 +31,11 @@ class App implements UIContext, UIActions {
   today = toYMD(new Date());
   loadingText = '폰트 로딩';
   lastScoreWasBest = false;
+  lastBanked = 0;
+  meta: MetaProgress;
   actions: UIActions = this;
+  private runClosed = false;
+  private transition: { t: number; dur: number; mid: (() => void) | null } | null = null;
 
   private canvas: HTMLCanvasElement;
   private c: CanvasRenderingContext2D;
@@ -44,9 +49,11 @@ class App implements UIContext, UIActions {
   constructor() {
     this.canvas = document.getElementById('game') as HTMLCanvasElement;
     this.c = this.canvas.getContext('2d')!;
+    this.meta = new MetaProgress(this.save);
     this.ui = new UIManager(this);
     this.monet = new MockMonetization(this.ui, this.save);
     audio.muted = this.save.data.muted;
+    audio.musicOn = this.save.data.musicOn;
     this.resize();
     window.addEventListener('resize', () => this.resize());
     this.bindInput();
@@ -75,7 +82,42 @@ class App implements UIContext, UIActions {
     const params = new URLSearchParams(location.search);
     if (params.get('daily')) this.startDaily(params.get('daily') === 'today' ? this.today : params.get('daily')!);
     else if (params.get('stage')) this.startStage(parseInt(params.get('stage')!, 10) || 1);
-    else this.scene = 'MENU';
+    else {
+      this.scene = 'MENU';
+      audio.playMusic('menu');
+    }
+  }
+
+  /** 픽셀 디졸브 화면 전환: 덮기 → mid 실행 → 걷기 */
+  private wipe(mid: () => void): void {
+    if (this.transition) {
+      mid();
+      return;
+    }
+    audio.play('whoosh');
+    this.transition = { t: 0, dur: 520, mid };
+  }
+
+  private drawTransition(c: CanvasRenderingContext2D, dt: number): void {
+    const tr = this.transition;
+    if (!tr) return;
+    tr.t += dt;
+    const half = tr.dur / 2;
+    if (tr.t >= half && tr.mid) {
+      const fn = tr.mid;
+      tr.mid = null;
+      fn();
+    }
+    const k = tr.t < half ? tr.t / half : 1 - (tr.t - half) / half;
+    const bs = 36;
+    c.fillStyle = '#0b0705';
+    for (let y = 0; y < H; y += bs) {
+      for (let x = 0; x < W; x += bs) {
+        const n = (((x * 7 + y * 13) % 97) / 97) * 0.6 + (y / H) * 0.4;
+        if (n < k * 1.05) c.fillRect(x, y, bs, bs);
+      }
+    }
+    if (tr.t >= tr.dur) this.transition = null;
   }
 
   // ───────── 화면 크기: 540x960 논리 해상도, 정수배 내부 해상도 ─────────
@@ -110,7 +152,9 @@ class App implements UIContext, UIActions {
     this.canvas.addEventListener('pointermove', (ev) => {
       const p = this.toLogical(ev);
       this.ui.pointerMove(p.x, p.y);
+      this.renderer.hoverCell = ev.pointerType === 'mouse' ? cellAt(p.x, p.y) : -1;
     });
+    this.canvas.addEventListener('pointerleave', () => (this.renderer.hoverCell = -1));
     this.canvas.addEventListener('pointerup', (ev) => {
       const p = this.toLogical(ev);
       const consumed = this.ui.pointerUp(p.x, p.y);
@@ -149,42 +193,62 @@ class App implements UIContext, UIActions {
     });
   }
 
+  private inputLocked(): boolean {
+    return this.renderer.blocking || this.transition !== null;
+  }
+
   private tryDir(dir: Dir): void {
-    if (!this.engine) return;
+    if (!this.engine || this.inputLocked()) return;
     if (this.engine.phase === 'ANIMATING') {
       this.queuedDir = dir; // 연타 입력은 1개까지 버퍼링
       return;
     }
     const prev = this.engine.state;
     const r = this.engine.moveDir(dir);
-    if (r) this.renderer.startMove(r, prev);
+    if (r) this.onMoved(r, prev);
   }
 
   private tryMove(cell: number): void {
     const e = this.engine;
-    if (!e || !e.canMove()) return;
+    if (!e || !e.canMove() || this.inputLocked()) return;
     if (!isAdjacent(e.state.heroIndex, cell)) {
       if (cell !== e.state.heroIndex) audio.play('denied');
       return;
     }
     const prev = e.state;
     const r = e.move(cell);
-    if (r) this.renderer.startMove(r, prev);
+    if (r) this.onMoved(r, prev);
+  }
+
+  private onMoved(r: MoveResult, prev: BoardSnapshot): void {
+    this.renderer.startMove(r, prev);
+    this.meta.recordKill(r.consumed);
+    this.meta.markSeen(r.state.board);
+    this.save.save();
   }
 
   // ───────── 게임 시작 ─────────
   private begin(mode: GameMode, label: string, gen: () => ReturnType<typeof generateDaily>): void {
     this.ui.closeAll();
+    this.wipe(() => this.loadGame(mode, label, gen));
+  }
+
+  private loadGame(mode: GameMode, label: string, gen: () => ReturnType<typeof generateDaily>): void {
     this.scene = 'LOADING';
     this.loadingText = label;
     // 로딩 오버레이를 한 프레임 그린 뒤 BFS 검증 실행
     setTimeout(() => {
       const t0 = performance.now();
       const g = gen();
-      this.engine = new GameEngine({ mode, stage: this.stage, dateYMD: this.dateYMD, deck: g.deck, modifier: g.modifier, verified: g.verified });
+      const start = mode === 'STAGE' ? this.meta.stageStart() : undefined;
+      this.engine = new GameEngine({ mode, stage: this.stage, dateYMD: this.dateYMD, deck: g.deck, modifier: g.modifier, verified: g.verified, start });
       this.mode = mode;
       this.scene = 'GAME';
+      this.runClosed = false;
+      this.lastBanked = 0;
+      this.meta.markSeen(this.engine.state.board);
       this.renderer.dealIn();
+      audio.playMusic('dungeon');
       const ms = Math.round(performance.now() - t0);
       console.info(`[deck] seed=${g.seed} attempts=${g.attempts} verified=${g.verified} ${ms}ms`);
       const mod = modifierById(g.modifier);
@@ -210,22 +274,54 @@ class App implements UIContext, UIActions {
     if (!this.engine) return;
     const cfg = this.engine.config;
     this.ui.closeAll();
-    this.engine = new GameEngine(cfg);
-    this.renderer.dealIn();
-    this.ui.toast('다시 도전!');
+    this.closeRun(false);
+    this.wipe(() => {
+      // 스테이지 모드는 최신 강화/직업을 반영
+      const start = cfg.mode === 'STAGE' ? this.meta.stageStart() : cfg.start;
+      this.engine = new GameEngine({ ...cfg, start });
+      this.runClosed = false;
+      this.lastBanked = 0;
+      this.renderer.dealIn();
+      this.ui.toast('다시 도전!');
+    });
   }
 
   goMenu(): void {
     this.ui.closeAll();
-    this.renderer.reset();
-    this.scene = 'MENU';
+    this.closeRun(false);
+    this.wipe(() => {
+      this.renderer.reset();
+      this.scene = 'MENU';
+      audio.playMusic('menu');
+    });
   }
 
+  /** 사운드 3단계: 전체 ON → 효과음만 → 전체 OFF */
   toggleMute(): void {
-    this.save.data.muted = !this.save.data.muted;
-    audio.muted = this.save.data.muted;
+    const d = this.save.data;
+    if (!d.muted && d.musicOn) d.musicOn = false;
+    else if (!d.muted) d.muted = true;
+    else {
+      d.muted = false;
+      d.musicOn = true;
+    }
+    audio.muted = d.muted;
+    audio.musicOn = d.musicOn;
+    audio.refreshMusic();
     this.save.save();
-    this.ui.toast(audio.muted ? '사운드 OFF' : '사운드 ON');
+    this.ui.toast(d.muted ? '사운드 OFF' : d.musicOn ? '음악 + 효과음 ON' : '효과음만 ON');
+  }
+
+  /** 판이 끝나거나 중도 이탈할 때 골드 적립 + 업적 체크 (판당 1회) */
+  private closeRun(win: boolean): void {
+    const e = this.engine;
+    if (!e || this.runClosed || this.scene !== 'GAME') return;
+    if (!win && e.state.turn === 0) return;
+    this.runClosed = true;
+    const s = e.state;
+    const sum: RunSummary = { win, mode: this.mode, gold: s.gold, hp: s.hero.hp, maxHp: s.hero.maxHp, undoCount: e.undoCount, stage: this.stage };
+    this.lastBanked = this.meta.finishRun(sum);
+    for (const a of this.meta.checkAchievements(sum)) this.ui.achievement(a);
   }
 
   equipSkin(id: string): void {
@@ -247,6 +343,7 @@ class App implements UIContext, UIActions {
     void this.monet.showRewardedAd('undo_last_move', () => {
       if (e !== this.engine || !e.canUndo()) return;
       e.undo();
+      this.runClosed = false;
       this.renderer.reset();
       this.ui.closeAll();
       this.ui.toast('UNDO! 직전 턴 복원 (-50점)');
@@ -271,6 +368,7 @@ class App implements UIContext, UIActions {
     if (!e || !e.canRevive()) return;
     void this.monet.showRewardedAd('revive_once', () => {
       if (e !== this.engine || !e.revive()) return;
+      this.runClosed = false;
       this.renderer.reset();
       this.ui.closeAll();
       this.ui.toast('부활! HP 5 회복');
@@ -301,15 +399,21 @@ class App implements UIContext, UIActions {
     const phase = e.finishTurn();
     if (phase === 'GAME_OVER') {
       audio.play('gameover');
+      audio.stopMusic(false);
+      // 패배 골드는 결과창을 떠날 때(재시도/메뉴) 적립 — 부활/UNDO 기회를 남겨둔다
+      this.lastBanked = Math.floor(e.state.gold / 2);
       this.renderer.shake(10);
       setTimeout(() => e === this.engine && e.phase === 'GAME_OVER' && this.ui.openResult(false), 650);
     } else if (phase === 'VICTORY') {
       const score = e.score;
       this.lastScoreWasBest = score > this.save.data.bestScore;
       if (this.mode === 'DAILY') this.save.recordDaily(this.dateYMD, score);
-      else this.save.recordStage(this.stage, score, e.state.gold);
+      else this.save.recordStage(this.stage, score);
+      this.closeRun(true);
+      audio.stopMusic(false);
       audio.play('victory');
       this.renderer.burst(W / 2, 400, ['#facc15', '#fde68a', '#22c55e', '#38bdf8', '#ef4444'], 80, 0.5);
+      this.renderer.celebrate();
       setTimeout(() => e === this.engine && this.ui.openResult(true), 700);
     } else if (this.queuedDir) {
       const d = this.queuedDir;
@@ -334,13 +438,19 @@ class App implements UIContext, UIActions {
 
     this.ui.beginFrame();
     if (this.scene === 'GAME' && this.engine) {
-      this.renderer.render(c, this.engine.state, {
-        interactive: this.engine.phase === 'PLAYER_TURN' && !this.ui.modalOpen,
+      const e = this.engine;
+      this.renderer.render(c, e.state, {
+        interactive: e.phase === 'PLAYER_TURN' && !this.ui.modalOpen && !this.inputLocked(),
         skin: this.skin,
+        heroSprite: e.config.mode === 'STAGE' ? classById(this.save.data.heroClass).sprite : 'hero',
       });
+      if (e.phase === 'PLAYER_TURN' || e.phase === 'ANIMATING') {
+        audio.playMusic(e.state.board.some((card) => card.type === 'BOSS') ? 'boss' : 'dungeon');
+      }
     }
     this.ui.drawScene(c);
     this.ui.drawOverlays(c);
+    this.drawTransition(c, dt);
     requestAnimationFrame((t) => this.frame(t));
   }
 }
