@@ -1,0 +1,178 @@
+import { HERO_MAX_HP, makeCard } from '../data/cards';
+import { MODIFIERS, modifierForDay } from '../data/modifiers';
+import type { Card, ModifierId } from '../data/types';
+import { fromYMD, mulberry32, shuffle, type RNG } from '../core/PRNG';
+import { createInitialState } from './Rules';
+import { canClear, canSurvive } from './Solver';
+
+export interface DeckRecipe {
+  monsters: string[];
+  bosses: number;
+  bossValue: number;
+  monsterBonus: number;
+  weapons: string[];
+  potions: string[];
+  spikes: string[];
+  treasure: string[];
+}
+
+/** 데일리 36장 표준 구성 */
+export function dailyRecipe(modifier: ModifierId): DeckRecipe {
+  return {
+    monsters: modifier === 'DOUBLE_DAMAGE' || modifier === 'GREED_CURSE'
+      ? ['slime', 'slime', 'slime', 'slime', 'slime', 'slime', 'bat', 'bat', 'bat', 'goblin']
+      : ['slime', 'slime', 'slime', 'slime', 'bat', 'bat', 'bat', 'goblin', 'goblin', 'goblin', 'skeleton'],
+    bosses: modifier === 'BOSS_RUSH' ? 2 : 1,
+    bossValue: modifier === 'BOSS_RUSH' || modifier === 'DOUBLE_DAMAGE' ? 6 : 7,
+    monsterBonus: 0,
+    weapons: modifier === 'DOUBLE_DAMAGE'
+      ? ['dagger', 'iron_sword', 'iron_sword', 'iron_sword', 'steel_sword', 'steel_sword', 'steel_sword', 'steel_sword']
+      : ['dagger', 'dagger', 'iron_sword', 'iron_sword', 'iron_sword', 'steel_sword', 'steel_sword'],
+    potions: modifier === 'DOUBLE_DAMAGE'
+      ? ['red_potion', 'red_potion', 'red_potion', 'red_potion', 'blue_elixir', 'blue_elixir', 'blue_elixir']
+      : ['red_potion', 'red_potion', 'red_potion', 'red_potion', 'blue_elixir', 'blue_elixir'],
+    spikes: modifier === 'SPIKE_MAZE' ? ['spikes', 'spikes', 'big_spikes'] : ['spikes', 'spikes', 'spikes', 'big_spikes'],
+    treasure: modifier === 'BOSS_RUSH' ? ['chest', 'chest', 'gem', 'gem', 'gold_chest', 'gold_chest']
+      : modifier === 'SPIKE_MAZE' ? ['chest', 'gem', 'gem', 'gold_chest', 'gold_chest']
+      : modifier === 'GREED_CURSE' ? ['red_potion', 'red_potion', 'blue_elixir', 'iron_sword', 'gem', 'gem', 'gold_chest', 'gold_chest']
+      : ['chest', 'chest', 'chest', 'gem', 'gem', 'gold_chest', 'gold_chest'],
+  };
+}
+
+/** 스테이지 모드: 단계가 오를수록 덱이 길어지고 몬스터가 강해진다 */
+export function stageRecipe(stage: number, rng: RNG): DeckRecipe {
+  const s = Math.max(1, stage);
+  if (s >= 6) {
+    const r = dailyRecipe(stageModifier(s));
+    r.monsterBonus = s >= 15 ? 1 : 0;
+    return r;
+  }
+  const tiers = ['slime', 'bat', 'goblin', 'skeleton'];
+  const tierMax = Math.min(3, 1 + Math.floor(s / 2));
+  const monsterCount = Math.min(12, 5 + s);
+  const monsters: string[] = [];
+  for (let i = 0; i < monsterCount; i++) monsters.push(tiers[Math.floor(rng() * (tierMax + 1))]);
+  const weaponPool = s < 3 ? ['dagger', 'iron_sword'] : ['dagger', 'iron_sword', 'iron_sword', 'steel_sword'];
+  const weapons: string[] = [];
+  for (let i = 0; i < Math.min(5, 3 + Math.floor(s / 3)); i++) weapons.push(weaponPool[Math.floor(rng() * weaponPool.length)]);
+  const potions: string[] = [];
+  for (let i = 0; i < Math.min(6, 4 + Math.floor(s / 3)); i++) potions.push(rng() < 0.7 ? 'red_potion' : 'blue_elixir');
+  const spikes: string[] = [];
+  for (let i = 0; i < Math.min(5, 2 + Math.floor(s / 2)); i++) spikes.push(rng() < 0.65 ? 'spikes' : 'big_spikes');
+  const tpool = ['chest', 'chest', 'gem', 'gold_chest'];
+  const treasure: string[] = [];
+  for (let i = 0; i < Math.min(7, 4 + Math.floor(s / 2)); i++) treasure.push(tpool[Math.floor(rng() * tpool.length)]);
+  return {
+    monsters,
+    bosses: 1,
+    bossValue: Math.min(10, 5 + Math.ceil(s / 2)),
+    monsterBonus: s > 6 ? Math.floor((s - 6) / 3) : 0,
+    weapons,
+    potions,
+    spikes,
+    treasure,
+  };
+}
+
+/** 스테이지 4부터는 변형 룰이 순환 적용된다 */
+export function stageModifier(stage: number): ModifierId {
+  return stage < 4 ? 'NONE' : MODIFIERS[stage % 7].id;
+}
+
+export function dailyModifier(ymd: string): ModifierId {
+  return modifierForDay(fromYMD(ymd).getDay()).id;
+}
+
+/** 레시피 + 시드 → 셔플된 덱. 보스는 항상 덱의 마지막 3장 안에 배치된다. */
+export function buildDeck(seed: number, recipe: DeckRecipe, modifier: ModifierId): Card[] {
+  const rng = mulberry32(seed);
+  const ids: string[] = [...recipe.monsters, ...recipe.weapons, ...recipe.potions, ...recipe.treasure];
+  const spikeIds = modifier === 'SPIKE_MAZE' ? [...recipe.spikes, ...recipe.spikes] : recipe.spikes;
+  ids.push(...spikeIds);
+  shuffle(rng, ids);
+
+  let uidN = 0;
+  const cards: Card[] = ids.map((id) => {
+    const c = makeCard(id, `c${uidN++}`);
+    if (c.type === 'MONSTER') c.value += recipe.monsterBonus;
+    if (c.type === 'SPIKES') c.active = rng() < 0.5;
+    return c;
+  });
+
+  // 보스: 마지막 3장 이내의 서로 다른 위치에 삽입
+  const total = cards.length + recipe.bosses;
+  const slots = shuffle(rng, [total - 1, total - 2, total - 3]).slice(0, recipe.bosses).sort((a, b) => a - b);
+  for (const slot of slots) {
+    const boss = makeCard('orc_boss', `c${uidN++}`);
+    boss.value = recipe.bossValue;
+    cards.splice(slot, 0, boss);
+  }
+
+  applyStaticModifiers(cards, modifier);
+  return cards;
+}
+
+/** 덱 생성 시점에 확정되는(표시 수치에 반영되는) 데일리 룰 */
+export function applyStaticModifiers(cards: Card[], modifier: ModifierId): void {
+  for (const c of cards) {
+    switch (modifier) {
+      case 'BOSS_RUSH':
+        if (c.type === 'WEAPON') c.durability = (c.durability ?? 1) + 1;
+        break;
+      case 'DOUBLE_DAMAGE':
+        if (c.type === 'MONSTER' || c.type === 'BOSS') c.value += 2;
+        if (c.type === 'POTION') c.value += 2;
+        break;
+      case 'FRAGILE_BLADE':
+        if (c.type === 'WEAPON') {
+          c.value += 2;
+          c.durability = 1;
+        }
+        break;
+      case 'NO_HEALING':
+        if (c.type === 'POTION') c.value = 2;
+        break;
+      case 'GREED_CURSE':
+        if (c.type === 'TREASURE') c.value *= 2;
+        break;
+      default:
+        break;
+    }
+  }
+}
+
+export interface GeneratedDeck {
+  deck: Card[];
+  seed: number;
+  attempts: number;
+  verified: boolean;
+}
+
+/** 시드 검증 루프: 클리어 경로가 없는 덱은 seed+1로 재셔플 (최대 20회) */
+export function generateVerifiedDeck(seed: number, makeRecipe: (rng: RNG) => DeckRecipe, modifier: ModifierId): GeneratedDeck {
+  let fallback: GeneratedDeck | null = null;
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const s = (seed + attempt) >>> 0;
+    const recipe = makeRecipe(mulberry32(s ^ 0x9e3779b9));
+    const deck = buildDeck(s, recipe, modifier);
+    const init = createInitialState(deck, modifier, HERO_MAX_HP);
+    if (!canSurvive(init, 12)) continue;
+    if (!fallback) fallback = { deck, seed: s, attempts: attempt + 1, verified: false };
+    if (canClear(init)) return { deck, seed: s, attempts: attempt + 1, verified: true };
+  }
+  if (fallback) return fallback;
+  const recipe = makeRecipe(mulberry32(seed ^ 0x9e3779b9));
+  return { deck: buildDeck(seed, recipe, modifier), seed, attempts: 20, verified: false };
+}
+
+export function generateDaily(ymd: string): GeneratedDeck & { modifier: ModifierId } {
+  const modifier = dailyModifier(ymd);
+  const g = generateVerifiedDeck(parseInt(ymd, 10) >>> 0, () => dailyRecipe(modifier), modifier);
+  return { ...g, modifier };
+}
+
+export function generateStage(stage: number): GeneratedDeck & { modifier: ModifierId } {
+  const modifier = stageModifier(stage);
+  const g = generateVerifiedDeck((0x51a9e000 + stage * 7919) >>> 0, (rng) => stageRecipe(stage, rng), modifier);
+  return { ...g, modifier };
+}
