@@ -21,7 +21,7 @@ import {
   BAG_CARDS, BAG_MAX_COPIES, BAG_SIZE, BAG_SLOT_NAME, CHAPTER_STAR_REWARDS, CHAPTERS, STAGES, bagCards, countIn, defaultPresets,
   presetProblem, slotAccepts, stageById, type BagSlot,
 } from '../data/campaign';
-import { objectiveIcon, objectiveProgress, objectiveText, TERRAIN_COLOR, TERRAIN_NAME } from '../engine/ObjectiveText';
+import { objectiveIcon, objectiveProgress, objectiveText, TERRAIN_COLOR, TERRAIN_NAME, turnsUntilBoss } from '../engine/ObjectiveText';
 import { heroStartIndex } from '../engine/Rules';
 import { drawPngFill, drawSilhouetteCentered, drawSprite, drawSpriteCentered, drawSpriteSized, getPng } from './PixelSprites';
 import { HERO_CARD } from '../engine/Rules';
@@ -547,7 +547,20 @@ export class UIManager implements MonetizationPresenter {
     c.fillStyle = '#fde047';
     c.fillRect(x + 8, y + 5, w - 16, 2);
     const prog = objectiveProgress(s);
-    if (prog) {
+    // 보스 카운트다운: 보스전(캠페인)과 심연 보스 층에서, 보스가 아직 덱 안에 있을 때
+    const boss = this.ctx.mode !== 'DAILY' && !s.board.some((card) => card.type === 'BOSS') ? turnsUntilBoss(s) : null;
+    if (boss) {
+      const near = boss.turns <= 3;
+      const blink = near && Math.floor(this.time / 260) % 2 === 0;
+      if (near) {
+        cutRect(c, x + 3, y + 3, w - 6, h - 6, blink ? '#b91c1c' : '#7f1d1d', 4);
+        c.fillStyle = '#fca5a5';
+        c.fillRect(x + 8, y + 5, w - 16, 2);
+      }
+      drawSpriteSized(c, CARD_DEFS[boss.bossId]?.spriteKey ?? 'orc', x + 24, y + h / 2, 28);
+      const label = boss.turns === 1 ? '다음 턴 보스 등장!' : `보스까지 ${boss.turns}턴`;
+      text(c, label, x + 44, y + h / 2 + 1, { size: 15, color: near ? '#ffffff' : '#fca5a5', font: 'koBold', maxWidth: 200 });
+    } else if (prog) {
       drawSpriteSized(c, objectiveIcon(s.objective), x + 24, y + h / 2, 26);
       text(c, prog, x + 44, y + h / 2 + 1, { size: 14, color: '#fde68a', font: 'koBold', maxWidth: 200 });
     } else {

@@ -32,3 +32,24 @@ describe('v2 campaign data', () => {
     }
   }, 300000);
 });
+
+import { turnsUntilBoss } from '../src/engine/ObjectiveText';
+import { applyMove } from '../src/engine/Rules';
+import { stageById } from '../src/data/campaign';
+
+describe('boss countdown', () => {
+  it('counts down exactly to the turn the boss is drawn', () => {
+    const st = stageById('1-5')!;
+    let s = createInitialState(buildCampaignDeck(st, defaultPresets()[0]), 'NONE', { maxHp: 99, terrain: st.terrain, objective: st.objective });
+    const first = turnsUntilBoss(s)!.turns;
+    expect(first).toBeGreaterThanOrEqual(23);
+    expect(first).toBeLessThanOrEqual(25);
+    for (let t = 1; t <= first; t++) {
+      s.hero.hp = 99;
+      const r = applyMove(s, legalMoves(s)[0])!;
+      s = r.state;
+      if (t < first) expect(turnsUntilBoss(s)!.turns).toBe(first - t);
+    }
+    expect(s.board.some((c) => c.type === 'BOSS')).toBe(true);
+  });
+});

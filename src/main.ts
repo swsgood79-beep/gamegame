@@ -14,7 +14,7 @@ import type { BoardSnapshot, GameMode, MoveResult } from './data/types';
 import type { IAPProduct } from './core/Monetization';
 import { buildAbyssFloor, buildCampaignDeck, generateDaily, generateStage } from './engine/DeckGenerator';
 import { nextStageId, stageById } from './data/campaign';
-import { objectiveText } from './engine/ObjectiveText';
+import { objectiveText, turnsUntilBoss } from './engine/ObjectiveText';
 import { GameEngine } from './engine/GameEngine';
 import { BoardRenderer, BOARD_H, BOARD_W, BOARD_X, BOARD_Y, cellAt } from './render/BoardRenderer';
 import { H, W } from './render/Draw';
@@ -558,7 +558,23 @@ class App implements UIContext, UIActions {
       this.renderer.celebrate();
       const floor = this.abyssFloor;
       setTimeout(() => e === this.engine && (this.mode === 'ABYSS' ? this.ui.openAbyssReward(floor) : this.ui.openResult(true)), 700);
-    } else if (this.queuedDir) {
+    } else {
+      this.bossWarning(e);
+      if (this.queuedDir) this.flushQueued();
+    }
+  }
+
+  /** 보스 접근 경고: 3턴 전부터 경고음, 1턴 전엔 안내 */
+  private bossWarning(e: GameEngine): void {
+    if (this.mode === 'DAILY' || e.state.board.some((c) => c.type === 'BOSS')) return;
+    const b = turnsUntilBoss(e.state);
+    if (!b || b.turns > 3) return;
+    audio.play('curse');
+    if (b.turns === 1) this.ui.toast('다음 턴에 보스가 나타납니다!');
+  }
+
+  private flushQueued(): void {
+    if (this.queuedDir) {
       const d = this.queuedDir;
       this.queuedDir = null;
       this.tryDir(d);

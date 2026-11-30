@@ -68,3 +68,15 @@ export const TERRAIN_COLOR: Record<TerrainType, string> = {
   crumble: '#78716c',
   lava: '#ea580c',
 };
+
+/**
+ * 보스까지 남은 턴. 덱 순서가 결정적이라 정확히 계산된다.
+ * 한 번 이동할 때마다 덱에서 1장이 보충되므로, 덱 위치 i의 카드는 (i - deckPos + 1)턴 뒤에 나온다.
+ * 덱에 보스가 더 없으면 null.
+ */
+export function turnsUntilBoss(s: BoardSnapshot): { turns: number; bossId: string } | null {
+  for (let i = s.deckPos; i < s.deck.length; i++) {
+    if (s.deck[i].type === 'BOSS') return { turns: i - s.deckPos + 1, bossId: s.deck[i].id };
+  }
+  return null;
+}
