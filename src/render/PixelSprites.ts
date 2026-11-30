@@ -969,7 +969,7 @@ const WORLD: Record<string, { h: number; float?: number }> = {
   ghoul: { h: 0.95 },
   wraith: { h: 1.0, float: 0.06 },
   gargoyle: { h: 0.9 },
-  imp: { h: 0.5, float: 0.14 },
+  imp: { h: 0.72 },
   regen_potion: { h: 0.7 },
   torch: { h: 0.8 },
   shield_bash: { h: 0.72 },

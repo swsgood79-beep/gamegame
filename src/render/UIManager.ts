@@ -23,7 +23,7 @@ import {
 } from '../data/campaign';
 import { objectiveGuide, objectiveIcon, objectiveProgress, objectiveText, objectiveUrgency, TERRAIN_COLOR, TERRAIN_NAME, turnsUntilBoss } from '../engine/ObjectiveText';
 import { heroStartIndex } from '../engine/Rules';
-import { drawPngFill, drawSilhouetteCentered, drawSprite, drawSpriteCentered, drawSpriteSized, getPng } from './PixelSprites';
+import { drawPngFill, drawSilhouetteCentered, drawSprite, drawSpriteCentered, drawSpriteSized, getPng, hasPng } from './PixelSprites';
 import { HERO_CARD } from '../engine/Rules';
 import { makeCard } from '../data/cards';
 
@@ -1236,10 +1236,14 @@ export class UIManager implements MonetizationPresenter {
 
     // 헤더: 횃불 + 타이틀 + 트로피
     for (const tx of [36, 354]) {
-      drawSprite(c, 'torch', tx, 40, 4);
-      const f = Math.floor(this.time / 110 + tx) % 3;
-      c.fillStyle = ['#fde047', '#f97316', '#fff7cc'][f];
-      c.fillRect(tx + 12 + (f - 1) * 4, 34 - f * 2, 4, 4);
+      if (hasPng('torch')) {
+        drawSpriteSized(c, 'torch', tx + 16, 66, 64);
+      } else {
+        drawSprite(c, 'torch', tx, 40, 4);
+        const f = Math.floor(this.time / 110 + tx) % 3;
+        c.fillStyle = ['#fde047', '#f97316', '#fff7cc'][f];
+        c.fillRect(tx + 12 + (f - 1) * 4, 34 - f * 2, 4, 4);
+      }
     }
     text(c, 'DAILY', 210, 66, { size: 30, color: '#facc15', align: 'center', font: 'en', outlineW: 4, shadow: '#b45309' });
     text(c, 'CHALLENGE', 210, 108, { size: 21, color: '#fb923c', align: 'center', font: 'en', outlineW: 4, maxWidth: 240 });
