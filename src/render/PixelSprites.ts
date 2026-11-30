@@ -820,7 +820,7 @@ const WORLD: Record<string, { h: number; float?: number }> = {
   goblin: { h: 0.9 },
   skeleton: { h: 0.98 },
   slime: { h: 0.55 },
-  bat: { h: 0.5, float: 0.32 },
+  bat: { h: 0.5, float: 0.12 },
   spider: { h: 0.6 },
   mimic: { h: 0.72 },
   orc: { h: 1.18 },
