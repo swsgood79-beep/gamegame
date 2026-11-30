@@ -36,6 +36,13 @@
 - 배지: 몬스터/가시 = 빨간 발톱(공격·피해), 무기 = 강철 발톱(ATK), 하트 = 용사 HP/회복.
 - 카드 정보 팝업: 멀리 있는 카드 탭 · 길게 누르기 · 우클릭. HUD의 NEXT = 다음 보충 카드.
 
+## v1.5 검토 반영 (제미나이 검토서 1차)
+- 판당 무료 UNDO 1회(`GameEngine.freeUndos`, 버튼에 FREE 배지), 탐욕의 저주 누적 상한 +5(`GREED_CAP`).
+- 회복 금지 날도 포션은 중독을 해독함(규칙은 원래 그랬고 설명 문구를 보강).
+- 용사 카드의 장착 무기는 왼쪽 아래 띠에 표시(얼굴 가림 방지), 카드 이름 14px 굵게.
+- 앱이 백그라운드로 가면 오디오 suspend, 복귀 시 resume + BGM 재개(`audio.setBackground`).
+- 아주 작은 크기(16px)에서는 일러스트 대신 도트를 쓴다: `orc_px` 같은 `*_px` 키.
+
 ## 앱 아이콘 · 스플래시 · 로고
 - `src/assets/sprites/logo.png` 가 있으면 메뉴 타이틀을 로고 일러스트로 표시(없으면 글자 타이틀).
 - `resources/icon.png`(1024), `resources/splash.png`(세로 원본), `resources/splash-square.png`(2732 정사각형, Capacitor assets용). 웹 파비콘·홈 화면 아이콘은 `public/`.

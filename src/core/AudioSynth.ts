@@ -54,6 +54,19 @@ export class AudioSynth {
     if (this.wantedTrack && !this.musicTimer) this.playMusic(this.wantedTrack);
   }
 
+  /** 앱이 백그라운드로 가면 소리를 멈추고, 돌아오면 다시 켠다 (모바일 WebAudio 끊김 대비) */
+  setBackground(hidden: boolean): void {
+    if (!this.ctx) return;
+    if (hidden) {
+      if (this.musicTimer) window.clearInterval(this.musicTimer);
+      this.musicTimer = null;
+      this.track = null;
+      void this.ctx.suspend();
+    } else {
+      void this.ctx.resume().then(() => this.refreshMusic());
+    }
+  }
+
   // ───────── BGM 시퀀서 (룩어헤드 스케줄링) ─────────
   playMusic(track: MusicTrack): void {
     this.wantedTrack = track;

@@ -92,6 +92,22 @@ describe('Rules', () => {
     expect(previewMove(s, 3)!.label).toBe('HP +3');
   });
 
+  it('greed curse stacks are capped at +5', () => {
+    let s = stateWith({}, Array.from({ length: 20 }, (_, i) => makeCard('chest', `d${i}`)));
+    s = { ...s, modifier: 'GREED_CURSE' };
+    const path = [1, 4, 1, 4, 1, 4, 1, 4, 1, 4];
+    for (const to of path) s = applyMove(s, to)!.state;
+    expect(s.greedStacks).toBe(5);
+  });
+
+  it('potion cures poison even on No Healing day', () => {
+    const s = { ...stateWith({ 1: makeCard('red_potion', 'p') }, [makeCard('chest', 'd')]), modifier: 'NO_HEALING' as const };
+    s.hero.poison = 3;
+    const r = applyMove(s, 1)!;
+    expect(r.state.hero.poison).toBe(0);
+    expect(r.state.hero.shield).toBe(3);
+  });
+
   it('rejects diagonal moves', () => {
     expect(applyMove(stateWith({}), 0)).toBeNull();
   });

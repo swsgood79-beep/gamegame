@@ -25,6 +25,8 @@ export class GameEngine {
   historyStack: BoardSnapshot[] = [];
   undoCount = 0;
   revived = false;
+  /** 판당 무료 UNDO (첫 실수에 광고를 띄우지 않기 위해) */
+  freeUndos = 1;
   lastMove: MoveResult | null = null;
   readonly config: GameConfig;
 

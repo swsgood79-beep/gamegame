@@ -17,8 +17,8 @@ export const MODIFIERS: ModifierDef[] = [
   { id: 'DOUBLE_DAMAGE', day: 2, name: '치명적 던전', nameEn: 'Double Damage', desc: '몬스터 공격 +2 · 포션 +2', icon: 'mod_double_damage', color: '#ef4444' },
   { id: 'FRAGILE_BLADE', day: 3, name: '유리 검', nameEn: 'Fragile Blade', desc: '무기 공격 +2 · 내구도 1 고정', icon: 'mod_fragile_blade', color: '#67e8f9' },
   { id: 'SPIKE_MAZE', day: 4, name: '가시 미로', nameEn: 'Spike Maze', desc: '가시 2배 · 꺼진 가시 통과 시 +15G', icon: 'mod_spike_maze', color: '#f97316' },
-  { id: 'NO_HEALING', day: 5, name: '회복 금지', nameEn: 'No Healing', desc: '포션이 방어막 +2로 변환', icon: 'mod_no_healing', color: '#38bdf8' },
-  { id: 'GREED_CURSE', day: 6, name: '탐욕의 저주', nameEn: 'Greed Curse', desc: '보물 골드 2배 · 획득마다 몬스터 공격 +1', icon: 'mod_greed_curse', color: '#facc15' },
+  { id: 'NO_HEALING', day: 5, name: '회복 금지', nameEn: 'No Healing', desc: '포션이 회복 대신 방어막 +2 (해독은 유지)', icon: 'mod_no_healing', color: '#38bdf8' },
+  { id: 'GREED_CURSE', day: 6, name: '탐욕의 저주', nameEn: 'Greed Curse', desc: '보물 골드 2배 · 획득마다 몬스터 공격 +1 (최대 +5)', icon: 'mod_greed_curse', color: '#facc15' },
 ];
 
 export const NO_MODIFIER: ModifierDef = {

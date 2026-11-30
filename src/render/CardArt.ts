@@ -106,8 +106,8 @@ export function drawCardFace(ctx: CanvasRenderingContext2D, card: Card, x: numbe
   }
 
   // 이름
-  if (card.name) {
-    text(ctx, card.name, ax + 6, ay + ah - 12, { size: 12, color: '#fff7e6', font: 'ko', align: 'left', outlineW: 2, maxWidth: 82 });
+  if (card.name && card.type !== 'HERO') {
+    text(ctx, card.name, ax + 5, ay + ah - 12, { size: 14, color: '#ffffff', font: 'koBold', align: 'left', outlineW: 3, maxWidth: 80 });
   }
 
   // 배지
@@ -117,22 +117,24 @@ export function drawCardFace(ctx: CanvasRenderingContext2D, card: Card, x: numbe
     case 'HERO': {
       const hs = o.hero;
       badge(ctx, 'heart', String(Math.max(0, hs?.hp ?? card.value)), bx, by);
+      // 장착 무기: 얼굴을 가리지 않도록 카드 왼쪽 아래 띠에 [무기 그림 · ATK · 내구 칸]
       if (hs && hs.weaponDur > 0 && hs.weaponSprite) {
-        cutRect(ctx, ax + 2, ay + 2, 40, 40, OUTLINE, 3);
-        ctx.fillStyle = '#3b4252';
-        ctx.fillRect(ax + 4, ay + 4, 36, 36);
-        drawSpriteCentered(ctx, hs.weaponSprite, ax + 22, ay + 22, 2);
-        text(ctx, String(hs.weaponAtk), ax + 34, ay + 34, { size: 10, font: 'en', align: 'center', color: '#fde68a' });
-        for (let i = 0; i < Math.min(hs.weaponDur, 5); i++) {
-          ctx.fillStyle = OUTLINE;
-          ctx.fillRect(ax + 4 + i * 7, ay + 44, 6, 6);
+        const wx = ax + 2;
+        const wy = ay + ah - 26;
+        const pips = Math.min(hs.weaponDur, 5);
+        const ww = 46 + pips * 7;
+        cutRect(ctx, wx, wy, ww, 24, OUTLINE, 3);
+        cutRect(ctx, wx + 2, wy + 2, ww - 4, 20, '#3b4252', 2);
+        drawSpriteSized(ctx, hs.weaponSprite, wx + 13, wy + 12, 24);
+        text(ctx, String(hs.weaponAtk), wx + 31, wy + 12, { size: 11, font: 'en', align: 'center', color: '#fde68a', outlineW: 2 });
+        for (let i = 0; i < pips; i++) {
           ctx.fillStyle = '#e2e8f0';
-          ctx.fillRect(ax + 5 + i * 7, ay + 45, 4, 4);
+          ctx.fillRect(wx + 42 + i * 7, wy + 9, 5, 6);
         }
       }
       if (hs && hs.poison > 0) {
-        drawSpriteCentered(ctx, 'drop', ax + 14, ay + ah - 44, 3);
-        text(ctx, String(hs.poison), ax + 28, ay + ah - 40, { size: 10, font: 'en', color: '#bef264' });
+        drawSpriteCentered(ctx, 'drop', ax + 14, ay + 18, 3);
+        text(ctx, String(hs.poison), ax + 28, ay + 22, { size: 10, font: 'en', color: '#bef264' });
       }
       if (hs && hs.keys > 0) {
         for (let k = 0; k < hs.keys; k++) drawSprite(ctx, 'key_small', ax + aw - 30, ay + 40 + k * 16, 3);

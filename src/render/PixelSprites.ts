@@ -757,6 +757,8 @@ SPRITES.heart_gold = recolor('heart', { R: 'Y', r: 'y', W: 'U' });
 SPRITES.skull_small = SPRITES.skull;
 // 변형 룰 아이콘: PNG(mod_*.png)가 없을 때 쓰는 도트 대체 그림
 SPRITES.mod_boss_rush = SPRITES.orc;
+/** 아주 작게 쓸 때 일러스트 대신 쓰는 도트 오크 (PNG 키와 겹치지 않음) */
+SPRITES.orc_px = SPRITES.orc;
 SPRITES.mod_poison_floor = SPRITES.poison;
 SPRITES.mod_double_damage = SPRITES.crossed;
 SPRITES.mod_fragile_blade = SPRITES.glass_sword;

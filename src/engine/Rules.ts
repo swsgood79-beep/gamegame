@@ -1,4 +1,4 @@
-import { BOSS_GOLD_BONUS, EMPTY_CARD, isHostile, KEY_CAP, SHIELD_CAP } from '../data/cards';
+import { BOSS_GOLD_BONUS, EMPTY_CARD, GREED_CAP, isHostile, KEY_CAP, SHIELD_CAP } from '../data/cards';
 import type { BoardSnapshot, Card, GameEvent, HeroStats, MoveResult, RunBonus } from '../data/types';
 
 /** 순수 규칙 모듈 — GameEngine(실제 플레이)과 Solver(탐색)가 동일한 정산 로직을 공유한다. */
@@ -126,7 +126,7 @@ export function applyMove(s: BoardSnapshot, to: number): MoveResult | null {
   const gainGold = (amount: number) => {
     gold += amount;
     events.push({ kind: 'gold', amount });
-    if (s.modifier === 'GREED_CURSE') {
+    if (s.modifier === 'GREED_CURSE' && greed < GREED_CAP) {
       greed += 1;
       events.push({ kind: 'curse', stacks: greed });
     }

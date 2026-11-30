@@ -59,6 +59,8 @@ export const BOSS_GOLD_BONUS = 50;
 export const HERO_MAX_HP = 10;
 export const SHIELD_CAP = 6;
 export const KEY_CAP = 3;
+/** 탐욕의 저주 누적 공격력 상한 */
+export const GREED_CAP = 5;
 
 export function makeCard(defId: string, uid: string): Card {
   const d = CARD_DEFS[defId];

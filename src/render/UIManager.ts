@@ -298,9 +298,9 @@ export class UIManager implements MonetizationPresenter {
       }
     }
     if (o.badge) {
-      const bw = 30;
+      const bw = o.badge.length > 2 ? 40 : 30;
       cutRect(c, x + w - bw + 4, y - 6 + dy, bw, 18, OUTLINE, 3);
-      cutRect(c, x + w - bw + 6, y - 4 + dy, bw - 4, 14, '#ef4444', 2);
+      cutRect(c, x + w - bw + 6, y - 4 + dy, bw - 4, 14, o.badge === 'FREE' ? '#16a34a' : '#ef4444', 2);
       text(c, o.badge, x + w - bw / 2 + 4, y + 3 + dy, { size: 8, font: 'en', align: 'center', outlineW: 1 });
     }
     this.region(id, x, y, w, h, onClick, enabled);
@@ -537,7 +537,7 @@ export class UIManager implements MonetizationPresenter {
     const xs = [22, 22 + 125, 22 + 250, 22 + 375];
     const y = 804;
     const bh = 92;
-    this.btn(c, 'undo', xs[0], y, bw, bh, { label: 'UNDO', icon: 'undo', color: 'blue', enabled: e.canUndo(), badge: free ? undefined : 'AD' }, () => this.ctx.actions.undo());
+    this.btn(c, 'undo', xs[0], y, bw, bh, { label: 'UNDO', icon: 'undo', color: 'blue', enabled: e.canUndo(), badge: free ? undefined : e.freeUndos > 0 ? 'FREE' : 'AD' }, () => this.ctx.actions.undo());
     this.btn(c, 'hint', xs[1], y, bw, bh, { label: 'HINT', icon: 'bulb', color: 'gold', enabled: canAct, badge: free ? undefined : 'AD' }, () => this.ctx.actions.hint());
     this.btn(c, 'skins', xs[2], y, bw, bh, { label: 'SKINS', icon: 'cards', color: 'purple' }, () => this.openSkins());
     this.btn(c, 'retry', xs[3], y, bw, bh, { label: 'RETRY', icon: 'retry', color: 'green' }, () => this.ctx.actions.retry());
@@ -680,7 +680,7 @@ export class UIManager implements MonetizationPresenter {
       case 'WEAPON':
         return [`ATK ${card.value} · 내구 ${card.durability ?? 1} — 밟으면 지금 무기와 교체`];
       case 'POTION':
-        return s.modifier === 'NO_HEALING' ? [`오늘은 회복 대신 방어막 +${card.value}`] : [`HP +${v} 회복 (최대 HP까지)`];
+        return s.modifier === 'NO_HEALING' ? [`오늘은 회복 대신 방어막 +${card.value}`, '중독 해독은 그대로 돼요'] : [`HP +${v} 회복 (최대 HP까지) + 중독 해독`];
       case 'ARMOR':
         return [`방어막 +${card.value} (최대 6)`];
       case 'KEY':
@@ -884,7 +884,7 @@ export class UIManager implements MonetizationPresenter {
         c.fillRect(x + 2, y + ch - 7, cw - 4, 5);
         drawSpriteCentered(c, 'check', x + cw / 2 + 6, y + ch / 2 + 1, 3);
       }
-      if (col === 0 && !done) drawSprite(c, 'orc', x + cw - 20, y + ch - 19, 1);
+      if (col === 0 && !done) drawSprite(c, 'orc_px', x + cw - 20, y + ch - 19, 1);
       text(c, String(day), x + 5, y + 10, { size: 8, font: 'en', color: future ? '#a8a29e' : '#ffffff', outlineW: 1 });
       if (isToday) {
         const glow = 0.5 + 0.5 * Math.sin(this.time / 200);
@@ -1048,7 +1048,7 @@ export class UIManager implements MonetizationPresenter {
       ['hero', '용사는 상하좌우 인접 카드로만 이동 (대각선 X)'],
       ['goblin', '몬스터: 발톱 숫자 = 공격력. 무기 ATK만큼 상쇄'],
       ['sword', '무기: 밟으면 즉시 교체 (약한 무기여도 교체!)'],
-      ['potion_red', '포션: 체력 회복 (최대 10)'],
+      ['potion_red', '포션: 체력 회복 + 중독 해독'],
       ['spikes_on', '가시: 매 턴 ON/OFF 토글. OFF일 때 안전'],
       ['chest', '보물: 골드 획득 → 점수 x10'],
       ['orc', '보스: 덱 마지막 3장 안에 등장'],
@@ -1188,7 +1188,7 @@ export class UIManager implements MonetizationPresenter {
     } else {
       const free = this.ctx.monet.adFree;
       this.btn(c, 'r-revive', 60, 548, 420, 66, { label: 'REVIVE', sub: e.canRevive() ? 'HP 5 부활 + 직전 턴 복귀 (판당 1회)' : '이미 부활을 사용했어요', color: 'green', enabled: e.canRevive(), badge: free ? undefined : 'AD', size: 16 }, () => this.ctx.actions.revive());
-      this.btn(c, 'r-undo', 60, 624, 205, 60, { label: 'UNDO', color: 'blue', enabled: e.canUndo(), badge: free ? undefined : 'AD' }, () => this.ctx.actions.undo());
+      this.btn(c, 'r-undo', 60, 624, 205, 60, { label: 'UNDO', color: 'blue', enabled: e.canUndo(), badge: free ? undefined : e.freeUndos > 0 ? 'FREE' : 'AD' }, () => this.ctx.actions.undo());
       this.btn(c, 'r-retry', 275, 624, 205, 60, { label: 'RETRY', color: 'gold' }, () => {
         this.closeModal(m);
         this.ctx.actions.retry();

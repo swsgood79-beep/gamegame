@@ -59,6 +59,10 @@ class App implements UIContext, UIActions {
     audio.musicOn = this.save.data.musicOn;
     this.resize();
     window.addEventListener('resize', () => this.resize());
+    document.addEventListener('visibilitychange', () => {
+      audio.setBackground(document.hidden);
+      if (document.hidden) this.save.save();
+    });
     this.bindInput();
     requestAnimationFrame((t) => this.frame(t));
     void this.boot();
@@ -380,14 +384,20 @@ class App implements UIContext, UIActions {
       this.ui.toast('되돌릴 턴이 없어요');
       return;
     }
-    void this.monet.showRewardedAd('undo_last_move', () => {
+    const apply = (free: boolean) => {
       if (e !== this.engine || !e.canUndo()) return;
       e.undo();
       this.runClosed = false;
       this.renderer.reset();
       this.ui.closeAll();
-      this.ui.toast('UNDO! 직전 턴 복원 (-50점)');
-    });
+      this.ui.toast(free ? '무료 UNDO 사용! (판당 1회, -50점)' : 'UNDO! 직전 턴 복원 (-50점)');
+    };
+    if (e.freeUndos > 0 && !this.monet.adFree) {
+      e.freeUndos -= 1;
+      apply(true);
+      return;
+    }
+    void this.monet.showRewardedAd('undo_last_move', () => apply(false));
   }
 
   hint(): void {
