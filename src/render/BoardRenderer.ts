@@ -4,6 +4,7 @@ import { audio } from '../core/AudioSynth';
 import { mulberry32 } from '../core/PRNG';
 import { effectiveValue, HERO_CARD, legalMoves } from '../engine/Rules';
 import { previewMove, TONE_COLORS, type MovePreview } from '../engine/Preview';
+import { isTargetCard } from '../engine/ObjectiveText';
 import { CARD_H, CARD_W, drawCardBack, drawCardFace, drawEmptySlot } from './CardArt';
 import { clamp01, cutRect, easeInCubic, easeOutBack, easeOutCubic, H, lerp, text, W } from './Draw';
 import { drawPngFill, drawSprite, drawSpriteCentered, drawSpriteSized, getPng, hasPng } from './PixelSprites';
@@ -726,6 +727,7 @@ export class BoardRenderer {
     }
 
     this.drawTerrainTags(ctx, view);
+    this.drawTargets(ctx, view);
 
     // 인접 이동 가능 카드 황금 펄스 테두리
     if (opts.interactive && !a) {
@@ -903,6 +905,28 @@ export class BoardRenderer {
     if (t === 'crumble') {
       ctx.fillStyle = '#44403c';
       for (let k = 0; k < 6; k++) ctx.fillRect(p.x - 6 + k * 28, p.y - 6 + ((k * 37) % 17), 14, 3);
+    }
+  }
+
+  /** 승리 목표 대상 카드(정예·목표 상자·목표 보스)에 금색 테두리와 '목표' 리본 */
+  private drawTargets(ctx: CanvasRenderingContext2D, s: BoardSnapshot): void {
+    if (s.objective.kind === 'clear_all') return;
+    const pulse = 0.5 + 0.5 * Math.sin(this.time / 180);
+    for (let i = 0; i < 9; i++) {
+      if (!isTargetCard(s.board[i], s.objective)) continue;
+      const p = cellPos(i);
+      ctx.globalAlpha = 0.6 + pulse * 0.4;
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 4;
+      ctx.setLineDash([10, 6]);
+      ctx.strokeRect(p.x + 2, p.y + 2, CARD_W - 4, CARD_H - 4);
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+      const rx = p.x + CARD_W / 2 - 30;
+      const ry = p.y - 12;
+      cutRect(ctx, rx, ry, 60, 22, '#140d09', 3);
+      cutRect(ctx, rx + 2, ry + 2, 56, 18, pulse > 0.5 ? '#facc15' : '#eab308', 2);
+      text(ctx, '목표', rx + 30, ry + 11, { size: 12, align: 'center', font: 'koBold', color: '#140d09', outline: null });
     }
   }
 

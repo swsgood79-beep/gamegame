@@ -122,7 +122,7 @@ export function previewMove(s: BoardSnapshot, to: number): MovePreview | null {
   if (r.outcome === 'DEAD') {
     if (h1.hp > 0) {
       lines.push(r.state.failReason === 'turns' ? '제한 턴이 끝나 실패합니다' : '목표를 더 이상 이룰 수 없게 됩니다');
-      return { label: '실패!', tone: 'deadly', lines };
+      return { label: r.state.failReason === 'turns' ? '턴 초과!' : '목표 불가!', tone: 'deadly', lines };
     }
     lines.push('이 수를 두면 쓰러집니다!');
     return { label: '사망!', tone: 'deadly', lines };

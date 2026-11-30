@@ -80,3 +80,45 @@ export function turnsUntilBoss(s: BoardSnapshot): { turns: number; bossId: strin
   }
   return null;
 }
+
+/** 승리 목표 대상 카드인지 (정예 / 목표 상자 / 목표 보스) — 보드에 "목표" 표시용 */
+export function isTargetCard(card: { id: string; elite?: boolean; type: string }, o: Objective): boolean {
+  if (o.kind === 'hunt_elite') return !!card.elite;
+  if (o.kind === 'loot_chests') return card.id === o.chestId;
+  if (o.kind === 'defeat_boss') return card.id === o.bossId;
+  return false;
+}
+
+/** 목표 긴급도: 턴 제한이 다가오거나, 남은 턴 안에 대상에 닿을 수 없을 때 */
+export function objectiveUrgency(s: BoardSnapshot): { level: 'ok' | 'warn' | 'danger'; note: string } {
+  const o = s.objective;
+  if (o.kind !== 'hunt_elite') return { level: 'ok', note: '' };
+  const left = o.maxTurns - s.turn;
+  const r0 = Math.floor(s.heroIndex / 3);
+  const c0 = s.heroIndex % 3;
+  let nearest = Infinity;
+  s.board.forEach((card, i) => {
+    if (card.elite) nearest = Math.min(nearest, Math.abs(Math.floor(i / 3) - r0) + Math.abs((i % 3) - c0));
+  });
+  const need = o.target - s.progress.elites;
+  if (nearest !== Infinity && nearest > left) return { level: 'danger', note: `${left}턴 안에 정예에 닿을 수 없어요` };
+  if (left <= 3) return { level: 'danger', note: `정예 ${need}마리 남음 · ${left}턴 남음!` };
+  if (left <= 6) return { level: 'warn', note: '' };
+  return { level: 'ok', note: '' };
+}
+
+/** 목표 안내 카드에 쓸 자세한 설명 */
+export function objectiveGuide(o: Objective): string[] {
+  switch (o.kind) {
+    case 'clear_all':
+      return ['덱을 모두 쓰고, 보드에 남은 적을 전부 처치하면 승리.'];
+    case 'loot_chests':
+      return [`'목표' 표시가 붙은 ${CARD_DEFS[o.chestId].name}를 ${o.target}개 열면 즉시 승리.`, o.chestId === 'locked_chest' ? '잠긴 상자는 열쇠가 있어야 열려요. 열쇠를 먼저 모으세요.' : '상자를 다 쓰기 전에 덱이 끝나면 실패해요.'];
+    case 'survive_turns':
+      return [`${o.targetTurns}턴 동안 쓰러지지 않으면 승리.`, '적이 계속 보충되니 회복과 방어막을 아껴 쓰세요.'];
+    case 'hunt_elite':
+      return [`별(★)이 붙은 정예를 ${o.maxTurns}턴 안에 ${o.target}마리 처치하면 승리.`, '정예는 덱에서 나오면 \'목표\' 표시가 붙어요. 턴이 모자라면 실패!'];
+    case 'defeat_boss':
+      return [`${CARD_DEFS[o.bossId]?.name ?? '보스'}를 처치하면 승리.`, '보스는 덱 마지막 3장 안에 나와요. 위쪽 배너의 "보스까지 N턴"을 보세요.'];
+  }
+}

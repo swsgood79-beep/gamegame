@@ -21,7 +21,7 @@ import {
   BAG_CARDS, BAG_MAX_COPIES, BAG_SIZE, BAG_SLOT_NAME, CHAPTER_STAR_REWARDS, CHAPTERS, STAGES, bagCards, countIn, defaultPresets,
   presetProblem, slotAccepts, stageById, type BagSlot,
 } from '../data/campaign';
-import { objectiveIcon, objectiveProgress, objectiveText, TERRAIN_COLOR, TERRAIN_NAME, turnsUntilBoss } from '../engine/ObjectiveText';
+import { objectiveGuide, objectiveIcon, objectiveProgress, objectiveText, objectiveUrgency, TERRAIN_COLOR, TERRAIN_NAME, turnsUntilBoss } from '../engine/ObjectiveText';
 import { heroStartIndex } from '../engine/Rules';
 import { drawPngFill, drawSilhouetteCentered, drawSprite, drawSpriteCentered, drawSpriteSized, getPng } from './PixelSprites';
 import { HERO_CARD } from '../engine/Rules';
@@ -79,7 +79,8 @@ type Modal =
   | { kind: 'campaign'; t: number; chapter: number }
   | { kind: 'briefing'; t: number; stageId: string }
   | { kind: 'deck'; t: number; slot: BagSlot; focus: string }
-  | { kind: 'abyssReward'; t: number; floor: number };
+  | { kind: 'abyssReward'; t: number; floor: number }
+  | { kind: 'objective'; t: number };
 
 interface Hit {
   id: string;
@@ -388,6 +389,9 @@ export class UIManager implements MonetizationPresenter {
         case 'abyssReward':
           this.drawAbyssReward(c, m);
           break;
+        case 'objective':
+          this.drawObjective(c, m);
+          break;
       }
       c.restore();
     }
@@ -561,8 +565,16 @@ export class UIManager implements MonetizationPresenter {
       const label = boss.turns === 1 ? '다음 턴 보스 등장!' : `보스까지 ${boss.turns}턴`;
       text(c, label, x + 44, y + h / 2 + 1, { size: 15, color: near ? '#ffffff' : '#fca5a5', font: 'koBold', maxWidth: 200 });
     } else if (prog) {
-      drawSpriteSized(c, objectiveIcon(s.objective), x + 24, y + h / 2, 26);
-      text(c, prog, x + 44, y + h / 2 + 1, { size: 14, color: '#fde68a', font: 'koBold', maxWidth: 200 });
+      // 목표 배너: [목표] 칩 + 진행 상황. 턴 제한이 가까우면 주황/빨강 점멸
+      const urg = objectiveUrgency(s);
+      const blink = urg.level === 'danger' && Math.floor(this.time / 260) % 2 === 0;
+      if (urg.level !== 'ok') cutRect(c, x + 3, y + 3, w - 6, h - 6, urg.level === 'danger' ? (blink ? '#b91c1c' : '#7f1d1d') : '#9a3412', 4);
+      cutRect(c, x + 8, y + 7, 46, 22, '#140d09', 3);
+      cutRect(c, x + 10, y + 9, 42, 18, '#facc15', 2);
+      text(c, '목표', x + 31, y + 18, { size: 12, align: 'center', font: 'koBold', color: '#140d09', outline: null });
+      drawSpriteSized(c, objectiveIcon(s.objective), x + 72, y + h / 2, 26);
+      const label = urg.note || prog;
+      text(c, label, x + 90, y + h / 2 + 1, { size: 14, color: urg.level === 'ok' ? '#fde68a' : '#ffffff', font: 'koBold', maxWidth: urg.note ? 350 : 190 });
     } else {
       drawSpriteCentered(c, mod.icon, x + 24, y + h / 2, 2);
       text(c, mod.name, x + 44, y + h / 2 + 1, { size: 14, color: mod.color, font: 'koBold' });
@@ -576,7 +588,7 @@ export class UIManager implements MonetizationPresenter {
     }
     const wpn = s.hero.weaponDur > 0 ? `${s.hero.weaponName} ATK ${s.hero.weaponAtk} · 내구 ${s.hero.weaponDur}` : '맨손 · 무기 없음';
     text(c, wpn, x + w - 12, y + h / 2 + 1, { size: 13, color: s.hero.weaponDur > 0 ? '#fff7e6' : '#a8a29e', align: 'right', font: 'ko', maxWidth: 240 });
-    this.region('banner', x, y, w, h, () => this.toast(prog ? `${objectiveText(s.objective)}${s.modifier !== 'NONE' ? ` · ${mod.name}` : ''}` : `${mod.name}: ${mod.desc}`));
+    this.region('banner', x, y, w, h, () => (prog || boss ? this.openObjective() : this.toast(`${mod.name}: ${mod.desc}`)));
   }
 
   private drawConsole(c: CanvasRenderingContext2D): void {
@@ -1017,6 +1029,41 @@ export class UIManager implements MonetizationPresenter {
       c.fillStyle = 'rgba(20,13,9,0.45)';
       c.fillRect(x, y, w, h);
     }
+  }
+
+  /** 스테이지 시작 시 / 배너 탭 시: 이번 스테이지 목표 안내 카드 */
+  openObjective(): void {
+    if (this.modals.some((m) => m.kind === 'objective')) return;
+    this.open({ kind: 'objective', t: 0 });
+  }
+
+  private drawObjective(c: CanvasRenderingContext2D, m: Extract<Modal, { kind: 'objective' }>): void {
+    const e = this.ctx.engine;
+    if (!e) return;
+    const s = e.state;
+    const st = this.ctx.stageId ? stageById(this.ctx.stageId) : undefined;
+    woodPanel(c, 40, 230, 460, 470, '#2e1b0f');
+    text(c, st ? `STAGE ${st.id}` : this.ctx.mode === 'ABYSS' ? `ABYSS ${this.ctx.abyssFloor}F` : 'GOAL', W / 2, 270, { size: 18, align: 'center', font: 'en', color: '#facc15' });
+    if (st) text(c, st.name, W / 2, 298, { size: 15, align: 'center', font: 'koBold', color: '#fff7e6' });
+    cutRect(c, W / 2 - 50, 314, 100, 22, '#140d09', 3);
+    cutRect(c, W / 2 - 48, 316, 96, 18, '#facc15', 2);
+    text(c, '이번 목표', W / 2, 325, { size: 12, align: 'center', font: 'koBold', color: '#140d09', outline: null });
+    drawSpriteSized(c, objectiveIcon(s.objective), W / 2, 392, 84);
+    let y = 460;
+    for (const l of wrapText(c, objectiveText(s.objective), 400, 17, 'koBold')) {
+      text(c, l, W / 2, y, { size: 17, align: 'center', font: 'koBold', color: '#fde68a' });
+      y += 26;
+    }
+    y += 4;
+    const lines = [...objectiveGuide(s.objective), ...(st?.rule ? [`특수 규칙: ${st.rule}`] : [])];
+    for (const g of lines) {
+      for (const l of wrapText(c, g, 400, 13)) {
+        text(c, l, W / 2, y, { size: 13, align: 'center', font: 'ko', color: '#e7d7bd' });
+        y += 20;
+      }
+      y += 4;
+    }
+    this.btn(c, 'obj-ok', 170, 624, 200, 58, { label: '시작!', color: 'green', size: 16 }, () => this.closeModal(m));
   }
 
   private drawAbyssReward(c: CanvasRenderingContext2D, m: Extract<Modal, { kind: 'abyssReward' }>): void {

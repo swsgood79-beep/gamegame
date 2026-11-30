@@ -14,7 +14,7 @@ import type { BoardSnapshot, GameMode, MoveResult } from './data/types';
 import type { IAPProduct } from './core/Monetization';
 import { buildAbyssFloor, buildCampaignDeck, generateDaily, generateStage } from './engine/DeckGenerator';
 import { nextStageId, stageById } from './data/campaign';
-import { objectiveText, turnsUntilBoss } from './engine/ObjectiveText';
+import { turnsUntilBoss } from './engine/ObjectiveText';
 import { GameEngine } from './engine/GameEngine';
 import { BoardRenderer, BOARD_H, BOARD_W, BOARD_X, BOARD_Y, cellAt } from './render/BoardRenderer';
 import { H, W } from './render/Draw';
@@ -305,7 +305,7 @@ class App implements UIContext, UIActions {
       console.info(`[deck] seed=${g.seed} attempts=${g.attempts} verified=${g.verified} ${ms}ms`);
       const mod = modifierById(g.modifier);
       const st = this.stageId ? stageById(this.stageId) : undefined;
-      if (st) this.ui.toast(objectiveText(st.objective));
+      if (st) this.ui.openObjective();
       else if (mode === 'ABYSS') this.ui.toast(`심연 ${this.abyssFloor}층 · 몬스터 공격 +${this.abyssFloor - 1}`);
       else this.ui.toast(g.modifier === 'NONE' ? '던전 입장! 인접 카드를 탭하세요' : `오늘의 룰: ${mod.name}`);
     }, 50);
