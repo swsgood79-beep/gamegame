@@ -36,9 +36,15 @@
 - 배지: 몬스터/가시 = 빨간 발톱(공격·피해), 무기 = 강철 발톱(ATK), 하트 = 용사 HP/회복.
 - 카드 정보 팝업: 멀리 있는 카드 탭 · 길게 누르기 · 우클릭. HUD의 NEXT = 다음 보충 카드.
 
+## 앱 아이콘 · 스플래시 · 로고
+- `src/assets/sprites/logo.png` 가 있으면 메뉴 타이틀을 로고 일러스트로 표시(없으면 글자 타이틀).
+- `resources/icon.png`(1024), `resources/splash.png`(세로 원본), `resources/splash-square.png`(2732 정사각형, Capacitor assets용). 웹 파비콘·홈 화면 아이콘은 `public/`.
+- 제미나이 이미지는 오른쪽 아래에 반짝이(✦) 워터마크가 들어 있다. 흰 배경 그림은 배경 제거 때 사라지지만, 배경째 쓰는 그림(테이블·카드 뒷면·아이콘·스플래시)은 지워서 넣을 것.
+
 ## 모바일 패키징 (Capacitor)
 ```
 npm run build
 npx cap add android   # 또는 ios (Android SDK / Xcode 필요)
+npx @capacitor/assets generate --iconBackgroundColor '#2e1b0f' --splashBackgroundColor '#0e070f'   # resources/ 로 아이콘·스플래시 생성
 npx cap sync
 ```

@@ -17,7 +17,7 @@ import { previewMove, TONE_COLORS } from '../engine/Preview';
 import { effectiveValue, isAdjacent } from '../engine/Rules';
 import { TYPE_COLOR, TYPE_LABEL } from '../data/cards';
 import type { BoardSnapshot, Card } from '../data/types';
-import { drawSilhouetteCentered, drawSprite, drawSpriteCentered } from './PixelSprites';
+import { drawPngFill, drawSilhouetteCentered, drawSprite, drawSpriteCentered, getPng } from './PixelSprites';
 import { HERO_CARD } from '../engine/Rules';
 import { makeCard } from '../data/cards';
 
@@ -550,11 +550,24 @@ export class UIManager implements MonetizationPresenter {
   private drawMenu(c: CanvasRenderingContext2D): void {
     const save = this.ctx.save.data;
     const bob = Math.sin(this.time / 300) * 4;
-    // 타이틀
-    woodPanel(c, 30, 26, 480, 172, '#2e1b0f');
-    text(c, '9-GRID', W / 2, 76, { size: 40, color: '#facc15', align: 'center', font: 'en', outlineW: 4, shadow: '#7a4b26' });
-    text(c, 'DUNGEON', W / 2, 124, { size: 28, color: '#fde68a', align: 'center', font: 'en', outlineW: 4 });
-    text(c, '9칸 던전 덱 퍼즐', W / 2, 166, { size: 20, color: '#fff7e6', align: 'center', font: 'koBold' });
+    // 타이틀: 로고 일러스트가 있으면 로고, 없으면 글자 타이틀
+    const logo = getPng('logo');
+    if (logo) {
+      const lh = 168;
+      const lw = (lh * logo.naturalWidth) / logo.naturalHeight;
+      const glow = c.createRadialGradient(W / 2, 100, 20, W / 2, 100, 230);
+      glow.addColorStop(0, 'rgba(20,13,9,0.55)');
+      glow.addColorStop(1, 'rgba(20,13,9,0)');
+      c.fillStyle = glow;
+      c.fillRect(0, 0, W, 220);
+      drawPngFill(c, 'logo', W / 2 - lw / 2, 14 + Math.sin(this.time / 900) * 2, lw, lh);
+      text(c, '9칸 던전 덱 퍼즐', W / 2, 196, { size: 17, color: '#fff7e6', align: 'center', font: 'koBold', outlineW: 3 });
+    } else {
+      woodPanel(c, 30, 26, 480, 172, '#2e1b0f');
+      text(c, '9-GRID', W / 2, 76, { size: 40, color: '#facc15', align: 'center', font: 'en', outlineW: 4, shadow: '#7a4b26' });
+      text(c, 'DUNGEON', W / 2, 124, { size: 28, color: '#fde68a', align: 'center', font: 'en', outlineW: 4 });
+      text(c, '9칸 던전 덱 퍼즐', W / 2, 166, { size: 20, color: '#fff7e6', align: 'center', font: 'koBold' });
+    }
 
     // 카드 팬
     const sc = 0.66;
@@ -590,7 +603,7 @@ export class UIManager implements MonetizationPresenter {
     this.btn(c, 'm-snd', 416, 722, 84, 58, { label: '', icon: this.soundIcon(), color: 'wood' }, () => this.ctx.actions.toggleMute());
     text(c, 'WASD/방향키 · 탭 · 스와이프로 이동', W / 2, 816, { size: 12, color: '#d6b48a', align: 'center', font: 'ko' });
     text(c, `업적 ${save.achievements.length}/${ACHIEVEMENTS.length} · 도감 ${this.ctx.meta.seenCount()}/${BESTIARY_ORDER.length}`, W / 2, 842, { size: 12, color: '#a8a29e', align: 'center', font: 'ko' });
-    text(c, 'v1.1 · OFFLINE · NO EMOJI ART', W / 2, 870, { size: 8, color: '#8b6a4a', align: 'center', font: 'en' });
+    text(c, 'v1.5 · OFFLINE · NO EMOJI ART', W / 2, 870, { size: 8, color: '#8b6a4a', align: 'center', font: 'en' });
   }
 
   // ───────────────────────── 카드 정보 ─────────────────────────
