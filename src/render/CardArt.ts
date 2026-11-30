@@ -2,7 +2,7 @@ import { TYPE_COLOR, TYPE_LABEL } from '../data/cards';
 import type { Card, HeroStats, ModifierId } from '../data/types';
 import type { SkinDef } from '../data/skins';
 import { cutRect, OUTLINE, text } from './Draw';
-import { drawSprite, drawSpriteCentered } from './PixelSprites';
+import { drawSprite, drawSpriteCentered, drawSpriteSized, hasPng } from './PixelSprites';
 
 export const CARD_W = 152;
 export const CARD_H = 182;
@@ -80,7 +80,10 @@ export function drawCardFace(ctx: CanvasRenderingContext2D, card: Card, x: numbe
   }
   const sprite = card.type === 'HERO' && o.heroSprite ? o.heroSprite : heroSprite(card);
   const sScale = card.type === 'BOSS' ? 6 : 5;
-  drawSpriteCentered(ctx, sprite, cx, ay + 50, sScale);
+  if (hasPng(sprite)) {
+    // 일러스트: 아트 패널(약 130x132)을 꽉 채우되 이름 줄은 비워 둔다
+    drawSpriteSized(ctx, sprite, cx, ay + 54, card.type === 'BOSS' ? 112 : 102);
+  } else drawSpriteCentered(ctx, sprite, cx, ay + 50, sScale);
   if (card.locked) drawSpriteCentered(ctx, 'lock', cx, ay + 64, 3);
   if (card.pattern === 'POISON') {
     drawSpriteCentered(ctx, 'drop', ax + aw - 14, ay + 16, 3);

@@ -13,13 +13,13 @@
 - `src/engine/GameEngine.ts` — 상태 머신(PLAYER_TURN/ANIMATING/GAME_OVER/VICTORY), Undo 스냅샷, 부활.
 - `src/engine/DeckGenerator.ts` — 데일리/스테이지 레시피, Mulberry32 셔플, 보스는 마지막 3장, 정적 모디파이어 적용, 시드 검증 루프(최대 20회).
 - `src/engine/Solver.ts` — 레벨 BFS + 상태 해시 중복 제거 + 프런티어 폭 제한. `canClear`(시드 검증), `findBestFirstMove`(HINT, MAX_NODES=5000, ~5-10ms).
-- `src/render/PixelSprites.ts` — 문자 매트릭스 스프라이트. **OS 이모지 금지** — 새 아트는 여기 매트릭스로 추가.
+- `src/render/PixelSprites.ts` — 문자 매트릭스 스프라이트 + PNG 레이어. **OS 이모지 금지.** `src/assets/sprites/<스프라이트키>.png`가 있으면 PNG 일러스트 우선, 없으면 매트릭스로 대체. 새 PNG는 흰 배경 제거 → 여백 없이 크롭 → 256×256 정사각형으로 넣는다. 이미지 생성 프롬프트는 Claude Docs 문서 "9칸 던전 — 제미나이 이미지 프롬프트".
 - `src/render/BoardRenderer.ts` — 보드/트윈(이동 180ms, 팝인 140ms)/파티클/흔들림/플로팅 텍스트.
 - `src/render/UIManager.ts` — 캔버스 즉시모드 UI(HUD, 콘솔, 메뉴, 데일리 캘린더, 스킨, 상점, Mock 광고/결제, 결과).
 - `src/core/Monetization.ts` — `MonetizationBridge` 인터페이스 + 웹 Mock. 네이티브 빌드 시 같은 인터페이스로 교체.
 
 ## 규칙 메모
-- 논리 해상도 540×960 고정, 내부 해상도는 정수배, `imageSmoothingEnabled = false`.
+- 논리 해상도 540×960 고정, 내부 해상도는 정수배, `imageSmoothingEnabled = false` (PNG 일러스트만 그릴 때 잠시 high-quality 스무딩).
 - 가시 토글은 방금 보충된 카드에는 적용하지 않음(드로우 상태 유지).
 - 정적 모디파이어(덱 생성 시 수치에 반영): BOSS_RUSH, DOUBLE_DAMAGE, FRAGILE_BLADE, NO_HEALING, GREED_CURSE(보물 2배), SPIKE_MAZE(가시 2배).
   런타임 모디파이어(Rules에서 처리): POISON_FLOOR, SPIKE_MAZE(+15G), GREED_CURSE(누적 공격력), NO_HEALING(방어막).

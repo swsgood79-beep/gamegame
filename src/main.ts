@@ -16,6 +16,7 @@ import { generateDaily, generateStage } from './engine/DeckGenerator';
 import { GameEngine } from './engine/GameEngine';
 import { BoardRenderer, BOARD_H, BOARD_W, BOARD_X, BOARD_Y, cellAt } from './render/BoardRenderer';
 import { H, W } from './render/Draw';
+import { loadPngSprites } from './render/PixelSprites';
 import { UIManager, type UIActions, type UIContext } from './render/UIManager';
 import type { Dir } from './engine/Rules';
 import { isAdjacent } from './engine/Rules';
@@ -73,6 +74,7 @@ class App implements UIContext, UIActions {
       new FontFace('Galmuri11 Bold', `url(${galmuriBoldUrl})`),
       new FontFace('Press Start 2P', `url(${pressStartUrl})`),
     ];
+    const spritesLoaded = loadPngSprites().catch(() => 0);
     await Promise.all(
       faces.map((f) =>
         f
@@ -81,6 +83,7 @@ class App implements UIContext, UIActions {
           .catch(() => undefined),
       ),
     );
+    console.info(`[sprites] ${await spritesLoaded} PNG loaded`);
     const params = new URLSearchParams(location.search);
     if (params.get('daily')) this.startDaily(params.get('daily') === 'today' ? this.today : params.get('daily')!);
     else if (params.get('stage')) this.startStage(parseInt(params.get('stage')!, 10) || 1);

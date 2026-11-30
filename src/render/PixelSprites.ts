@@ -801,8 +801,65 @@ export function spriteSize(key: string): { w: number; h: number } {
   return { w: Math.max(...m.map((r) => r.length)), h: m.length };
 }
 
+// ───────── 일러스트 PNG 스프라이트 (src/assets/sprites/<키>.png) ─────────
+// 파일이 있으면 도트 매트릭스 대신 PNG를 쓰고, 없으면 기존 매트릭스로 그린다.
+
+const pngs = new Map<string, HTMLImageElement>();
+/** PNG는 여백 없이 꽉 차게 잘려 있어 매트릭스(16칸, 여백 포함)보다 살짝 크게 그린다 */
+const PNG_BOOST = 1.2;
+
+export async function loadPngSprites(): Promise<number> {
+  const urls = import.meta.glob('../assets/sprites/*.png', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
+  await Promise.all(
+    Object.entries(urls).map(
+      ([path, url]) =>
+        new Promise<void>((resolve) => {
+          const key = path.split('/').pop()!.replace(/\.png$/, '');
+          const img = new Image();
+          img.onload = () => {
+            pngs.set(key, img);
+            resolve();
+          };
+          img.onerror = () => resolve(); // 실패하면 매트릭스로 대체
+          img.src = url;
+        }),
+    ),
+  );
+  return pngs.size;
+}
+
+export function hasPng(key: string): boolean {
+  return pngs.has(key);
+}
+
+function drawPng(ctx: CanvasRenderingContext2D, img: CanvasImageSource, x: number, y: number, size: number): void {
+  // 고해상도 일러스트는 부드럽게 축소해야 선명하다 (도트 매트릭스는 계속 nearest)
+  const prev = ctx.imageSmoothingEnabled;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, Math.round(x), Math.round(y), Math.round(size), Math.round(size));
+  ctx.imageSmoothingEnabled = prev;
+}
+
+/** 크기를 직접 지정해 중심 기준으로 그리기 (PNG 우선) */
+export function drawSpriteSized(ctx: CanvasRenderingContext2D, key: string, cx: number, cy: number, size: number): void {
+  const img = pngs.get(key);
+  if (img) {
+    drawPng(ctx, img, cx - size / 2, cy - size / 2, size);
+    return;
+  }
+  const { w, h } = spriteSize(key);
+  const scale = Math.max(1, Math.round(size / Math.max(w, h)));
+  drawSprite(ctx, key, cx - (w * scale) / 2, cy - (h * scale) / 2, scale);
+}
+
 /** (x, y) 좌상단 기준으로 정수 배율 픽셀 퍼펙트 렌더링 */
 export function drawSprite(ctx: CanvasRenderingContext2D, key: string, x: number, y: number, scale: number): void {
+  const img = pngs.get(key);
+  if (img) {
+    drawPng(ctx, img, x, y, 16 * scale);
+    return;
+  }
   const cv = spriteCanvas(key);
   if (!cv) return;
   ctx.drawImage(cv, Math.round(x), Math.round(y), cv.width * scale, cv.height * scale);
@@ -812,17 +869,39 @@ export function drawSprite(ctx: CanvasRenderingContext2D, key: string, x: number
 export function drawSilhouetteCentered(ctx: CanvasRenderingContext2D, key: string, cx: number, cy: number, scale: number): void {
   const ck = `__sil_${key}`;
   let cv = cache.get(ck);
+  const img = pngs.get(key);
   if (!cv) {
-    const baked = bake(key, true);
-    if (!baked) return;
-    cv = baked;
+    if (img) {
+      const c2 = document.createElement('canvas');
+      c2.width = img.naturalWidth;
+      c2.height = img.naturalHeight;
+      const g = c2.getContext('2d')!;
+      g.drawImage(img, 0, 0);
+      g.globalCompositeOperation = 'source-in';
+      g.fillStyle = '#2a1810';
+      g.fillRect(0, 0, c2.width, c2.height);
+      cv = c2;
+    } else {
+      const baked = bake(key, true);
+      if (!baked) return;
+      cv = baked;
+    }
     cache.set(ck, cv);
+  }
+  if (img) {
+    const size = 16 * scale * PNG_BOOST;
+    drawPng(ctx, cv, cx - size / 2, cy - size / 2, size);
+    return;
   }
   ctx.drawImage(cv, Math.round(cx - (cv.width * scale) / 2), Math.round(cy - (cv.height * scale) / 2), cv.width * scale, cv.height * scale);
 }
 
 /** 중심 좌표 기준 렌더링 */
 export function drawSpriteCentered(ctx: CanvasRenderingContext2D, key: string, cx: number, cy: number, scale: number): void {
+  if (pngs.has(key)) {
+    drawSpriteSized(ctx, key, cx, cy, 16 * scale * PNG_BOOST);
+    return;
+  }
   const { w, h } = spriteSize(key);
   drawSprite(ctx, key, cx - (w * scale) / 2, cy - (h * scale) / 2, scale);
 }
