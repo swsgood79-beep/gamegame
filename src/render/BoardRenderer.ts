@@ -6,7 +6,7 @@ import { ADJ, effectiveValue, HERO_CARD } from '../engine/Rules';
 import { previewMove, TONE_COLORS, type MovePreview } from '../engine/Preview';
 import { CARD_H, CARD_W, drawCardBack, drawCardFace, drawEmptySlot } from './CardArt';
 import { clamp01, cutRect, easeInCubic, easeOutBack, easeOutCubic, H, lerp, text, W } from './Draw';
-import { drawPngFill, drawSprite, drawSpriteCentered, hasPng } from './PixelSprites';
+import { drawPngFill, drawSprite, drawSpriteCentered, getPng, hasPng } from './PixelSprites';
 
 export const BOARD_X = 30;
 export const BOARD_Y = 190;
@@ -84,6 +84,9 @@ export class BoardRenderer {
   private heroFlashColor = '#ffffff';
   private hint: { idx: number; t: number } | null = null;
   private tableCache = new Map<string, HTMLCanvasElement>();
+  /** 배경 일러스트에서 잘라낸 촛불 불꽃 (애니메이션용) */
+  private flame: { cv: HTMLCanvasElement; ax: number; ay: number; w: number; h: number } | null = null;
+  private embers: { x: number; y: number; vx: number; vy: number; t: number; life: number }[] = [];
   private time = 0;
   private intro = 0; // 딜 인 연출 (0 → 1)
   private slashes: Slash[] = [];
@@ -397,6 +400,7 @@ export class BoardRenderer {
       cv.height = H * 2;
       const c = cv.getContext('2d')!;
       drawPngFill(c, 'table', 0, 0, cv.width, cv.height);
+      this.extractFlame(c, cv.width / (getPng('table')?.naturalWidth ?? 768));
       if (skin.id !== 'classic_wood') {
         c.globalCompositeOperation = 'color';
         c.globalAlpha = 0.55;
@@ -458,8 +462,108 @@ export class BoardRenderer {
 
   drawTable(ctx: CanvasRenderingContext2D, skin: SkinDef, withCandle = true): void {
     ctx.drawImage(this.tableCanvas(skin), 0, 0, W, H);
-    // 일러스트 배경에는 촛불이 이미 그려져 있다
-    if (withCandle && !hasPng('table')) this.drawCandle(ctx, 4, 116);
+    if (!withCandle) return;
+    if (hasPng('table')) this.drawLiveFlame(ctx);
+    else this.drawCandle(ctx, 4, 116);
+  }
+
+  /**
+   * 배경 그림(768px 기준)의 촛불 불꽃 영역(x 96~160, y 22~82)에서 불꽃 픽셀만 잘라내고,
+   * 배경에서는 같은 줄 왼쪽 벽 색으로 지운다. 이후 매 프레임 흔들리는 불꽃으로 다시 그린다.
+   */
+  private extractFlame(c: CanvasRenderingContext2D, k: number): void {
+    const x0 = Math.round(96 * k);
+    const y0 = Math.round(22 * k);
+    const w = Math.round(64 * k);
+    const h = Math.round(60 * k);
+    const src = c.getImageData(x0, y0, w, h);
+    const out = new ImageData(w, h);
+    const d = src.data;
+    const o = out.data;
+    let found = 0;
+    for (let y = 0; y < h; y++) {
+      let wall = [d[y * w * 4], d[y * w * 4 + 1], d[y * w * 4 + 2]];
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        if (d[i] > 220 && d[i + 1] > 120) {
+          o[i] = d[i];
+          o[i + 1] = d[i + 1];
+          o[i + 2] = d[i + 2];
+          o[i + 3] = 255;
+          d[i] = wall[0];
+          d[i + 1] = wall[1];
+          d[i + 2] = wall[2];
+          found++;
+        } else wall = [d[i], d[i + 1], d[i + 2]];
+      }
+    }
+    if (found < 20) return; // 배경 그림이 바뀌어 불꽃을 못 찾으면 원본 그대로 둔다
+    c.putImageData(src, x0, y0);
+    const fc = document.createElement('canvas');
+    fc.width = w;
+    fc.height = h;
+    fc.getContext('2d')!.putImageData(out, 0, 0);
+    const toLogical = W / c.canvas.width;
+    // 불꽃 밑동(심지 위) = 배경 그림 좌표 (127, 82)
+    this.flame = { cv: fc, ax: 127 * k * toLogical, ay: 82 * k * toLogical, w: w * toLogical, h: h * toLogical };
+  }
+
+  private drawLiveFlame(ctx: CanvasRenderingContext2D): void {
+    const f = this.flame;
+    if (!f) return;
+    const t = this.time / 1000;
+    // 여러 주기의 사인을 섞어 불규칙하게 타오르는 느낌 + 가끔 크게 흔들리는 바람
+    const n1 = Math.sin(t * 7.1) * 0.5 + Math.sin(t * 13.7) * 0.3 + Math.sin(t * 23.3) * 0.2;
+    const n2 = Math.sin(t * 5.3 + 1.7) * 0.6 + Math.sin(t * 17.9) * 0.4;
+    const gust = Math.max(0, Math.sin(t * 0.9)) ** 8;
+    const sy = 1 + n1 * 0.1 + gust * 0.12;
+    const sx = 1 - n1 * 0.05;
+    const sway = n2 * 0.1 + gust * Math.sin(t * 9) * 0.18;
+
+    // 따뜻한 빛 (가산 혼합)
+    const gx = f.ax;
+    const gy = f.ay - f.h * 0.45;
+    const r = 70 + n1 * 6 + gust * 8;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const g = ctx.createRadialGradient(gx, gy, 2, gx, gy, r);
+    g.addColorStop(0, `rgba(255,170,60,${0.3 + n1 * 0.05})`);
+    g.addColorStop(0.4, 'rgba(255,120,30,0.10)');
+    g.addColorStop(1, 'rgba(255,120,30,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(gx - r, gy - r, r * 2, r * 2);
+    ctx.restore();
+
+    // 불꽃: 밑동을 고정하고 위아래로 늘었다 줄었다 + 좌우로 기울어짐
+    const left = ((127 - 96) / 64) * f.w;
+    ctx.save();
+    ctx.translate(f.ax, f.ay);
+    ctx.transform(sx, 0, sway, sy, 0, 0);
+    const prev = ctx.imageSmoothingEnabled;
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(f.cv, -left, -f.h, f.w, f.h);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.1 + Math.max(0, n1) * 0.18;
+    ctx.drawImage(f.cv, -left, -f.h, f.w, f.h);
+    ctx.imageSmoothingEnabled = prev;
+    ctx.restore();
+
+    // 불티: 가끔 위로 피어오르다 사라지는 작은 불씨
+    if (Math.random() < 0.035) {
+      this.embers.push({ x: f.ax + (Math.random() - 0.5) * 6, y: f.ay - f.h * 0.8, vx: (Math.random() - 0.5) * 0.012, vy: -0.025 - Math.random() * 0.02, t: 0, life: 700 + Math.random() * 500 });
+    }
+    for (const e of this.embers) {
+      e.t += 16;
+      e.x += e.vx * 16 + Math.sin((e.t + e.life) / 120) * 0.15;
+      e.y += e.vy * 16;
+    }
+    this.embers = this.embers.filter((e) => e.t < e.life);
+    for (const e of this.embers) {
+      ctx.globalAlpha = 1 - e.t / e.life;
+      ctx.fillStyle = e.t < e.life * 0.4 ? '#fde68a' : '#f97316';
+      ctx.fillRect(Math.round(e.x), Math.round(e.y), 2, 2);
+    }
+    ctx.globalAlpha = 1;
   }
 
   drawCandle(ctx: CanvasRenderingContext2D, x: number, y: number): void {
