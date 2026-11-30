@@ -1,6 +1,6 @@
 export type CardType =
   | 'HERO' | 'MONSTER' | 'BOSS' | 'MIMIC' | 'WEAPON' | 'POTION' | 'ARMOR' | 'KEY' | 'SPIKES' | 'TREASURE'
-  | 'BOMB' | 'HOLY' | 'MERCHANT' | 'EMPTY';
+  | 'BOMB' | 'HOLY' | 'MERCHANT' | 'TOOL' | 'EMPTY';
 
 /** v2.0 보드 지형 (row-major 9칸). pillar/pit 은 이동 불가·보충 없음 */
 export type TerrainType = 'normal' | 'pillar' | 'pit' | 'fixed_spike' | 'tombstone' | 'crumble' | 'lava';
@@ -20,7 +20,13 @@ export interface ObjectiveProgress {
 }
 
 /** 몬스터/보스 특수 패턴: POISON = 피격 시 중독, BREAK = 전투 후 무기 파괴 */
-export type CardPattern = 'NONE' | 'POISON' | 'BREAK';
+export type CardPattern =
+  | 'NONE' | 'POISON' | 'BREAK'
+  | 'STEAL' // 피해를 주면 골드 10 훔침
+  | 'CORRODE' // 전투 후 무기 내구도 1 더 깎음
+  | 'PIERCE' // 무기 ATK 절반만 통함
+  | 'ARMORED' // 무기 ATK -2
+  | 'BURN'; // 전투 후 방어막을 태워 없앰
 
 export type ModifierId =
   | 'NONE'
@@ -61,6 +67,8 @@ export interface HeroStats {
   weaponId: string; // 장착 무기 카드 id (흡혈·은검·저주받은 검 효과 판정)
   immune: number; // 중독 면역 남은 턴 (해독 엘릭서)
   spikeGuard: boolean; // 다음 가시 피해 1회 무효 (철벽 방패)
+  regen: number; // 재생: 남은 턴 동안 턴마다 HP +1
+  torch: number; // 횃불: 남은 턴 동안 다음 카드 3장 미리보기
 }
 
 /** 스테이지 모드 전용 영구 보너스 (직업 + 대장간). 데일리는 항상 0 */
@@ -138,6 +146,13 @@ export type GameEvent =
   | { kind: 'summon'; index: number }
   | { kind: 'lavaSpread'; index: number }
   | { kind: 'objective' }
+  | { kind: 'bash'; index: number; killed: boolean; amount: number }
+  | { kind: 'trade'; hp: number; gold: number }
+  | { kind: 'torch' }
+  | { kind: 'steal'; amount: number }
+  | { kind: 'corrode' }
+  | { kind: 'burn' }
+  | { kind: 'regen'; amount: number }
   | { kind: 'poisoned'; turns: number }
   | { kind: 'cure' }
   | { kind: 'key'; keys: number }

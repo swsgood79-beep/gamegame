@@ -143,6 +143,10 @@ export function drawCardFace(ctx: CanvasRenderingContext2D, card: Card, x: numbe
         drawSpriteCentered(ctx, 'drop', ax + 14, ay + 18, 3);
         text(ctx, String(hs.poison), ax + 28, ay + 22, { size: 10, font: 'en', color: '#bef264' });
       }
+      if (hs && hs.regen > 0) {
+        drawSpriteCentered(ctx, 'heart_blue', ax + 14, ay + 46, 2);
+        text(ctx, `+${hs.regen}`, ax + 30, ay + 47, { size: 10, font: 'en', color: '#86efac' });
+      }
       if (hs && hs.keys > 0) {
         for (let k = 0; k < hs.keys; k++) drawSprite(ctx, 'key_small', ax + aw - 30, ay + 40 + k * 16, 3);
       }
@@ -181,6 +185,11 @@ export function drawCardFace(ctx: CanvasRenderingContext2D, card: Card, x: numbe
       break;
     case 'MERCHANT':
       badge(ctx, 'coin', `-${card.value}`, bx, by);
+      break;
+    case 'TOOL':
+      if (card.id === 'shield_bash') badge(ctx, 'shield', `+${card.value}`, bx, by);
+      else if (card.id === 'merchant_call') badge(ctx, 'coin', 'HP', bx, by);
+      else badge(ctx, 'heart_gold', `${card.value}`, bx, by);
       break;
     case 'KEY':
       drawSpriteCentered(ctx, 'key_small', bx, by, 5);

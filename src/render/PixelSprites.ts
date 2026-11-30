@@ -855,6 +855,15 @@ SPRITES.cursed_sword = recolor('sword', { W: 'M', w: 'V', y: 'v', Y: 'Z', N: 'v'
 SPRITES.antidote = recolor('potion_red', { R: 'E', r: 'e', P: 'L' });
 SPRITES.holy_water = recolor('potion_red', { R: 'C', r: 'B', P: 'W', N: 'Y', n: 'y' });
 SPRITES.merchant = recolor('chest', { N: 'T', n: 'N', y: 'Y', Y: 'U' });
+SPRITES.thief_goblin = recolor('goblin', { E: 'b', e: 'D', N: 'G', n: 'D' });
+SPRITES.gel_cube = recolor('slime', { L: 'C', E: 'B', e: 'b' });
+SPRITES.ghoul = recolor('skeleton', { W: 'L', w: 'Z', R: 'Y' });
+SPRITES.wraith = recolor('lich', { v: 'b', V: 'B', Y: 'w', L: 'C', Z: 'B' });
+SPRITES.gargoyle = recolor('golem', { g: 'v', G: 'D', C: 'R', E: 'V' });
+SPRITES.imp = recolor('bat', { v: 'r', V: 'R', R: 'Y' });
+SPRITES.regen_potion = recolor('potion_red', { R: 'P', r: 'R', P: 'W' });
+SPRITES.shield_bash = recolor('iron_shield', { w: 'C', W: 'W', g: 'B', G: 'b', Y: 'w', U: 'W' });
+SPRITES.merchant_call = recolor('chest', { N: 'Y', n: 'y', y: 'R', Y: 'P' });
 SPRITES.elite_goblin = SPRITES.goblin;
 SPRITES.skeleton_knight = SPRITES.skeleton;
 SPRITES.elite_mimic = SPRITES.mimic;
@@ -955,6 +964,16 @@ const WORLD: Record<string, { h: number; float?: number }> = {
   iron_shield: { h: 0.76 },
   merchant: { h: 0.95 },
   cursed_sword: { h: 0.86 },
+  thief_goblin: { h: 0.82 },
+  gel_cube: { h: 0.6 },
+  ghoul: { h: 0.95 },
+  wraith: { h: 1.0, float: 0.06 },
+  gargoyle: { h: 0.9 },
+  imp: { h: 0.5, float: 0.14 },
+  regen_potion: { h: 0.7 },
+  torch: { h: 0.8 },
+  shield_bash: { h: 0.72 },
+  merchant_call: { h: 0.7 },
 };
 
 /** 전용 PNG가 아직 없을 때 대신 쓸 일러스트 (정예 → 기본 몬스터) */
@@ -963,6 +982,22 @@ const PNG_FALLBACK: Record<string, string> = {
   skeleton_knight: 'skeleton',
   elite_mimic: 'mimic',
   guardian: 'golem',
+  // v2.1 신규 몬스터: 전용 그림이 오기 전까지 기본 일러스트를 색만 바꿔 사용
+  thief_goblin: 'goblin',
+  gel_cube: 'slime',
+  ghoul: 'skeleton',
+  wraith: 'lich',
+  gargoyle: 'golem',
+  imp: 'bat',
+};
+/** 대체 일러스트에 입히는 색 필터 (원본과 구분되도록) */
+const FALLBACK_FILTER: Record<string, string> = {
+  thief_goblin: 'hue-rotate(200deg) saturate(1.3)',
+  gel_cube: 'hue-rotate(140deg) saturate(1.4)',
+  ghoul: 'sepia(0.6) hue-rotate(50deg) saturate(2.2) brightness(0.85)',
+  wraith: 'hue-rotate(170deg) brightness(1.15)',
+  gargoyle: 'hue-rotate(230deg) saturate(1.8) brightness(0.9)',
+  imp: 'hue-rotate(100deg) saturate(2)',
 };
 
 function png(key: string): HTMLImageElement | undefined {
@@ -1014,12 +1049,15 @@ export function drawPngFill(ctx: CanvasRenderingContext2D, key: string, x: numbe
   return true;
 }
 
-function drawPngRect(ctx: CanvasRenderingContext2D, img: CanvasImageSource, x: number, y: number, w: number, h: number): void {
+function drawPngRect(ctx: CanvasRenderingContext2D, img: CanvasImageSource, x: number, y: number, w: number, h: number, filter?: string): void {
   // 고해상도 일러스트는 부드럽게 축소해야 선명하다 (도트 매트릭스는 계속 nearest)
   const prev = ctx.imageSmoothingEnabled;
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
+  const prevFilter = ctx.filter;
+  if (filter && 'filter' in ctx) ctx.filter = filter;
   ctx.drawImage(img, Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+  if (filter && 'filter' in ctx) ctx.filter = prevFilter;
   ctx.imageSmoothingEnabled = prev;
 }
 
@@ -1043,7 +1081,7 @@ export function drawSpriteSized(ctx: CanvasRenderingContext2D, key: string, cx: 
     const b = worldBox(key, img, size);
     // 높이가 작은 몬스터도 같은 바닥선에 서도록 아래쪽 기준으로 맞춘 뒤 중심 정렬
     const floor = cy + size / 2;
-    drawPngRect(ctx, src ?? img, cx - b.w / 2, floor - b.h - b.float, b.w, b.h);
+    drawPngRect(ctx, src ?? img, cx - b.w / 2, floor - b.h - b.float, b.w, b.h, !src && !pngs.has(key) ? FALLBACK_FILTER[key] : undefined);
     return;
   }
   const { w, h } = spriteSize(key);

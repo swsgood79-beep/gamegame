@@ -84,7 +84,7 @@ export const NO_BONUS: RunBonus = { potion: 0, goldPct: 0 };
 export function freshHero(maxHp: number): HeroStats {
   return {
     hp: maxHp, maxHp, weaponAtk: 0, weaponDur: 0, weaponName: '', weaponSprite: '', shield: 0, keys: 0, poison: 0,
-    weaponId: '', immune: 0, spikeGuard: false,
+    weaponId: '', immune: 0, spikeGuard: false, regen: 0, torch: 0,
   };
 }
 
@@ -264,6 +264,7 @@ export function applyMove(s: BoardSnapshot, to: number): MoveResult | null {
 
   // ── 지형: 들어가는 칸의 바닥 효과
   let lavaBoost = 0;
+  let usedTorch = false;
   if (terrain[to] === 'lava') {
     hurt(1, 'lava');
     lavaBoost = 2;
@@ -282,7 +283,10 @@ export function applyMove(s: BoardSnapshot, to: number): MoveResult | null {
       const weaponId = hero.weaponId;
       if (hadWeapon) {
         const bonus = weaponId === 'silver_sword' && (target.undead || target.type === 'MIMIC') ? 2 : 0;
-        dmg = Math.max(0, atk - (hero.weaponAtk + bonus + lavaBoost));
+        let watk = hero.weaponAtk + bonus + lavaBoost;
+        if (target.pattern === 'PIERCE') watk = Math.floor(watk / 2);
+        if (target.pattern === 'ARMORED') watk = Math.max(0, watk - 2);
+        dmg = Math.max(0, atk - watk);
         const blocked = atk - dmg;
         if (blocked > 0) events.push({ kind: 'block', amount: blocked });
         hero.weaponDur -= 1;
@@ -300,6 +304,20 @@ export function applyMove(s: BoardSnapshot, to: number): MoveResult | null {
       if (target.pattern === 'BREAK' && hero.weaponDur > 0) {
         events.push({ kind: 'smash' });
         breakWeapon();
+      }
+      if (target.pattern === 'CORRODE' && hero.weaponDur > 0) {
+        hero.weaponDur -= 1;
+        events.push({ kind: 'corrode' });
+        if (hero.weaponDur <= 0) breakWeapon();
+      }
+      if (target.pattern === 'STEAL' && real > 0 && gold > 0) {
+        const amount = Math.min(10, gold);
+        gold -= amount;
+        events.push({ kind: 'steal', amount });
+      }
+      if (target.pattern === 'BURN' && hero.shield > 0) {
+        hero.shield = 0;
+        events.push({ kind: 'burn' });
       }
       if (hadWeapon && weaponId === 'vamp_dagger' && hero.hp > 0 && hero.hp < hero.maxHp) {
         hero.hp += 1;
@@ -325,6 +343,7 @@ export function applyMove(s: BoardSnapshot, to: number): MoveResult | null {
         hero.immune = POISON_IMMUNE_TURNS;
         events.push({ kind: 'immune', turns: POISON_IMMUNE_TURNS });
       }
+      if (target.id === 'regen_potion' && s.modifier !== 'NO_HEALING') hero.regen = 3;
       if (s.modifier === 'NO_HEALING') {
         const before = hero.shield;
         hero.shield = Math.min(SHIELD_CAP, hero.shield + target.value);
@@ -400,6 +419,30 @@ export function applyMove(s: BoardSnapshot, to: number): MoveResult | null {
       else events.push({ kind: 'holy', index: -1, killed: false });
       break;
     }
+    case 'TOOL':
+      if (target.id === 'torch') {
+        hero.torch = 5;
+        usedTorch = true;
+        events.push({ kind: 'torch' });
+      } else if (target.id === 'shield_bash') {
+        hero.shield = Math.min(SHIELD_CAP, hero.shield + target.value);
+        events.push({ kind: 'armor', amount: target.value });
+        let best = -1;
+        for (const k of ADJ[to]) {
+          if (k === from || !isHostile(board[k].type)) continue;
+          if (best < 0 || board[k].value > board[best].value) best = k;
+        }
+        if (best >= 0 && hero.shield > 0) {
+          const amount = hero.shield;
+          events.push({ kind: 'bash', index: best, amount, killed: damageCard(best, amount) });
+        } else events.push({ kind: 'bash', index: -1, amount: 0, killed: false });
+      } else if (target.id === 'merchant_call') {
+        const hp = Math.min(5, Math.floor(gold / target.value), hero.maxHp - hero.hp);
+        gold -= hp * target.value;
+        hero.hp += hp;
+        events.push({ kind: 'trade', hp, gold: hp * target.value });
+      }
+      break;
     case 'MERCHANT':
       if (gold >= MERCHANT_COST) {
         gold -= MERCHANT_COST;
@@ -435,6 +478,10 @@ export function applyMove(s: BoardSnapshot, to: number): MoveResult | null {
     }
   }
   if (toggled.length) events.push({ kind: 'toggleSpikes', indices: toggled });
+  if (usedTorch) {
+    // 횃불: 토글 뒤에도 보드의 가시는 모두 꺼진 상태
+    for (let i = 0; i < 9; i++) if (board[i].type === 'SPIKES' && board[i].active) board[i] = { ...board[i], active: false };
+  }
 
   // ── 턴 종료 효과
   const turn = s.turn + 1;
@@ -448,6 +495,14 @@ export function applyMove(s: BoardSnapshot, to: number): MoveResult | null {
   }
   if (hero.weaponId === 'cursed_sword' && hero.weaponDur > 0 && hero.hp > 0) hurt(1, 'curse', false);
   if (hero.immune > 0 && target.id !== 'antidote') hero.immune -= 1;
+  if (hero.regen > 0 && hero.hp > 0 && target.id !== 'regen_potion') {
+    hero.regen -= 1;
+    if (hero.hp < hero.maxHp) {
+      hero.hp += 1;
+      events.push({ kind: 'regen', amount: 1 });
+    }
+  }
+  if (hero.torch > 0 && target.id !== 'torch') hero.torch -= 1;
 
   // 저주받은 묘비: 3턴마다 인접 칸에 해골 소환 (빈 칸 우선, 없으면 적이 아닌 카드 자리)
   if (turn % 3 === 0) {

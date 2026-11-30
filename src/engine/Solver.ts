@@ -22,7 +22,7 @@ export function stateKey(s: BoardSnapshot): string {
   for (const c of s.board) sig += c.uid + (c.active ? '+' : '') + c.value + ',';
   const h = s.hero;
   const p = s.progress;
-  return `${s.heroIndex}|${h.hp}|${h.shield}|${h.weaponId}${h.weaponAtk}|${h.weaponDur}|${h.keys}|${h.poison}|${h.immune}|${h.spikeGuard ? 1 : 0}|${s.deckPos}|${s.greedStacks}|${s.blocked}|${s.fixedOn ? 1 : 0}|${p.chests}${p.elites}${p.boss ? 1 : 0}|${s.terrain.join('')}|${sig}`;
+  return `${s.heroIndex}|${h.hp}|${h.shield}|${h.weaponId}${h.weaponAtk}|${h.weaponDur}|${h.keys}|${h.poison}|${h.immune}|${h.spikeGuard ? 1 : 0}|${h.regen}|${s.deckPos}|${s.greedStacks}|${s.blocked}|${s.fixedOn ? 1 : 0}|${p.chests}${p.elites}${p.boss ? 1 : 0}|${s.terrain.join('')}|${sig}`;
 }
 
 /** 휴리스틱 평가: 체력·방어막·남은 무기 가치 우선, 덱 소진 후에는 남은 몬스터 처치를 유도 */
@@ -32,11 +32,12 @@ export function evaluate(s: BoardSnapshot): number {
   if (h.weaponDur > 0) v += Math.min(h.weaponAtk, 6) * Math.min(h.weaponDur, 3) * 2.5;
   v += s.gold * 0.02 + s.monstersSlain * 1.5 - s.greedStacks * 6;
   if (h.spikeGuard) v += 4;
+  v += h.regen * 8;
   if (h.weaponId === 'cursed_sword' && h.weaponDur > 0) v -= 6;
   // v2.0 승리 목표 진척도
   const o = s.objective;
   if (o.kind === 'clear_all') {
-    if (remainingDeck(s) <= 0) v -= monstersOnBoard(s) * 25;
+    if (remainingDeck(s) <= 0) v -= monstersOnBoard(s) * 90;
   } else if (o.kind === 'loot_chests') {
     v += s.progress.chests * 40 + h.keys * 6;
   } else if (o.kind === 'hunt_elite') {

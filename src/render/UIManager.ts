@@ -74,7 +74,7 @@ type Modal =
   | { kind: 'iap'; t: number; sku: IAPProduct; resolve: (ok: boolean) => void }
   | { kind: 'result'; t: number; win: boolean }
   | { kind: 'forge'; t: number; tab: 'upgrade' | 'hero' }
-  | { kind: 'codex'; t: number; tab: 'cards' | 'ach' }
+  | { kind: 'codex'; t: number; tab: 'cards' | 'ach'; page: number }
   | { kind: 'cardinfo'; t: number; card: Card; state: BoardSnapshot; idx: number; heroSprite: string }
   | { kind: 'campaign'; t: number; chapter: number }
   | { kind: 'briefing'; t: number; stageId: string }
@@ -214,7 +214,7 @@ export class UIManager implements MonetizationPresenter {
     this.open({ kind: 'forge', t: 0, tab: 'upgrade' });
   }
   openCodex(): void {
-    this.open({ kind: 'codex', t: 0, tab: 'cards' });
+    this.open({ kind: 'codex', t: 0, tab: 'cards', page: 0 });
   }
   /** 카드 상세 정보 팝업. idx = 보드 칸 (-1 이면 다음 덱 카드) */
   openCardInfo(card: Card, state: BoardSnapshot, idx: number, heroSprite: string): void {
@@ -586,8 +586,20 @@ export class UIManager implements MonetizationPresenter {
       const left = 3 - (s.turn % 3);
       text(c, `독 ${left}턴`, x + 140, y + h / 2 + 1, { size: 12, color: '#a3e635', font: 'ko' });
     }
-    const wpn = s.hero.weaponDur > 0 ? `${s.hero.weaponName} ATK ${s.hero.weaponAtk} · 내구 ${s.hero.weaponDur}` : '맨손 · 무기 없음';
-    text(c, wpn, x + w - 12, y + h / 2 + 1, { size: 13, color: s.hero.weaponDur > 0 ? '#fff7e6' : '#a8a29e', align: 'right', font: 'ko', maxWidth: 240 });
+    if (s.hero.torch > 0) {
+      // 횃불: 다음에 나올 카드 3장 (왼쪽이 가장 먼저)
+      const nexts = s.deck.slice(s.deckPos, s.deckPos + 3);
+      text(c, `횃불 ${s.hero.torch}`, x + w - 12 - nexts.length * 34 - 6, y + h / 2 + 1, { size: 11, color: '#fdba74', align: 'right', font: 'koBold' });
+      nexts.forEach((card, k) => {
+        const bx = x + w - 12 - (nexts.length - k) * 34;
+        cutRect(c, bx, y + 4, 30, 28, OUTLINE, 3);
+        cutRect(c, bx + 2, y + 6, 26, 24, TYPE_COLOR[card.type].border, 2);
+        drawSpriteSized(c, card.type === 'SPIKES' ? (card.active ? 'spikes_on' : 'spikes_off') : card.spriteKey, bx + 15, y + 18, 20);
+      });
+    } else {
+      const wpn = s.hero.weaponDur > 0 ? `${s.hero.weaponName} ATK ${s.hero.weaponAtk} · 내구 ${s.hero.weaponDur}` : '맨손 · 무기 없음';
+      text(c, wpn, x + w - 12, y + h / 2 + 1, { size: 13, color: s.hero.weaponDur > 0 ? '#fff7e6' : '#a8a29e', align: 'right', font: 'ko', maxWidth: 240 });
+    }
     this.region('banner', x, y, w, h, () => (prog || boss ? this.openObjective() : this.toast(`${mod.name}: ${mod.desc}`)));
   }
 
@@ -645,7 +657,7 @@ export class UIManager implements MonetizationPresenter {
     const cls = classById(save.heroClass);
     drawSmall(() => drawCardFace(c, makeCard('goblin', 'm1'), 0, 0), 64, 222);
     drawSmall(() => drawCardFace(c, makeCard('red_potion', 'm2'), 0, 0), 376, 222);
-    drawSmall(() => drawCardFace(c, HERO_CARD, 0, 0, { heroSprite: cls.sprite, hero: { hp: 10, maxHp: 10, weaponAtk: 0, weaponDur: 0, weaponName: '', weaponSprite: '', shield: 0, keys: 0, poison: 0, weaponId: '', immune: 0, spikeGuard: false } }), 220, 210 + bob);
+    drawSmall(() => drawCardFace(c, HERO_CARD, 0, 0, { heroSprite: cls.sprite, hero: { hp: 10, maxHp: 10, weaponAtk: 0, weaponDur: 0, weaponName: '', weaponSprite: '', shield: 0, keys: 0, poison: 0, weaponId: '', immune: 0, spikeGuard: false, regen: 0, torch: 0 } }), 220, 210 + bob);
 
     // 연속 출석 & 은행 골드
     drawSprite(c, 'trophy', 40, 352, 3);
@@ -977,17 +989,17 @@ export class UIManager implements MonetizationPresenter {
     text(c, '보유 카드 · 탭하면 넣기', 40, 376, { size: 13, font: 'koBold', color: '#fde68a' });
     const pool = Object.keys(BAG_CARDS).filter((id) => slotAccepts(m.slot, id));
     pool.forEach((id, i) => {
-      const x = 32 + (i % 4) * 120;
-      const y = 392 + Math.floor(i / 4) * 140;
+      const x = 28 + (i % 5) * 98;
+      const y = 390 + Math.floor(i / 5) * 118;
       const owned = camp.unlockedCards.includes(id);
       const n = countIn(preset, id);
-      this.miniCard(c, id, x, y, 108, 122, !owned);
+      this.miniCard(c, id, x, y, 92, 110, !owned);
       if (!owned) {
-        drawSprite(c, 'lock', x + 40, y + 40, 3);
+        drawSprite(c, 'lock', x + 34, y + 34, 3);
         const from = STAGES.find((s) => s.unlockReward?.includes(id));
-        text(c, from ? `${from.id} 클리어` : '잠김', x + 54, y + 112, { size: 10, align: 'center', font: 'koBold', color: '#fca5a5' });
-      } else text(c, `${n}/${BAG_MAX_COPIES}`, x + 100, y + 14, { size: 10, align: 'right', font: 'en', color: n >= BAG_MAX_COPIES ? '#fca5a5' : '#ffffff' });
-      this.region(`dpool-${id}`, x, y, 108, 122, () => {
+        text(c, from ? `${from.id} 클리어` : '잠김', x + 46, y + 100, { size: 10, align: 'center', font: 'koBold', color: '#fca5a5' });
+      } else text(c, `${n}/${BAG_MAX_COPIES}`, x + 86, y + 14, { size: 10, align: 'right', font: 'en', color: n >= BAG_MAX_COPIES ? '#fca5a5' : '#ffffff' });
+      this.region(`dpool-${id}`, x, y, 92, 110, () => {
         m.focus = id;
         if (!owned) {
           this.toast('아직 해금되지 않은 카드예요');
@@ -1004,16 +1016,16 @@ export class UIManager implements MonetizationPresenter {
     });
     if (m.focus) {
       const d = CARD_DEFS[m.focus];
-      darkInset(c, 24, 712, 492, 74, '#3b2214', '#2a1810');
-      text(c, d.name, 40, 732, { size: 14, font: 'koBold', color: '#fde68a' });
-      wrapText(c, d.desc, 456, 12).slice(0, 2).forEach((l, i) => text(c, l, 40, 754 + i * 18, { size: 12, font: 'ko', color: '#e7d7bd' }));
+      darkInset(c, 24, 748, 492, 74, '#3b2214', '#2a1810');
+      text(c, d.name, 40, 768, { size: 14, font: 'koBold', color: '#fde68a' });
+      wrapText(c, d.desc, 456, 12).slice(0, 2).forEach((l, i) => text(c, l, 40, 790 + i * 18, { size: 12, font: 'ko', color: '#e7d7bd' }));
     }
-    this.btn(c, 'deck-reset', 28, 806, 230, 56, { label: '기본으로 되돌리기', color: 'wood', size: 13 }, () => {
+    this.btn(c, 'deck-reset', 28, 834, 230, 56, { label: '기본으로 되돌리기', color: 'wood', size: 13 }, () => {
       camp.presets[camp.activePreset] = defaultPresets()[camp.activePreset];
       this.ctx.save.save();
     });
     const problem = presetProblem(preset);
-    this.btn(c, 'deck-done', 270, 806, 242, 56, { label: problem ? `완료 (${problem})` : '완료', color: problem ? 'gold' : 'green', size: problem ? 11 : 15 }, () => this.closeModal(m));
+    this.btn(c, 'deck-done', 270, 834, 242, 56, { label: problem ? `완료 (${problem})` : '완료', color: problem ? 'gold' : 'green', size: problem ? 11 : 15 }, () => this.closeModal(m));
   }
 
   private miniCard(c: CanvasRenderingContext2D, id: string, x: number, y: number, w: number, h: number, dim = false): void {
@@ -1176,7 +1188,13 @@ export class UIManager implements MonetizationPresenter {
     if (m.tab === 'cards') {
       const tw = 108;
       const th = 96;
-      BESTIARY_ORDER.forEach((id, i) => {
+      const PER = 20;
+      const pages = Math.ceil(BESTIARY_ORDER.length / PER);
+      m.page = Math.min(m.page, pages - 1);
+      this.btn(c, 'codex-prev', 40, 726, 140, 46, { label: '< 이전', color: 'wood', size: 13, enabled: m.page > 0 }, () => (m.page -= 1));
+      text(c, `${m.page + 1} / ${pages}`, W / 2, 750, { size: 13, align: 'center', font: 'en', color: '#fde68a' });
+      this.btn(c, 'codex-next', 360, 726, 140, 46, { label: '다음 >', color: 'wood', size: 13, enabled: m.page < pages - 1 }, () => (m.page += 1));
+      BESTIARY_ORDER.slice(m.page * PER, m.page * PER + PER).forEach((id, i) => {
         const def = CARD_DEFS[id];
         const col = i % 4;
         const row = Math.floor(i / 4);

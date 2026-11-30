@@ -114,6 +114,27 @@ export function previewMove(s: BoardSnapshot, to: number): MovePreview | null {
       case 'objective':
         lines.push('목표 달성!');
         break;
+      case 'bash':
+        lines.push(e.index < 0 ? '방패로 칠 적이 옆에 없음' : `방패 강타: 적에게 피해 ${e.amount}${e.killed ? ' (처치)' : ''}`);
+        break;
+      case 'trade':
+        lines.push(e.hp > 0 ? `골드 ${e.gold}G → HP +${e.hp}` : '바꿀 골드가 없거나 HP가 가득');
+        break;
+      case 'torch':
+        lines.push('가시를 모두 끄고 5턴간 다음 카드 3장 미리보기');
+        break;
+      case 'steal':
+        lines.push(`골드 ${e.amount}G 도둑맞음`);
+        break;
+      case 'corrode':
+        lines.push('산성에 무기 내구도 -1 추가');
+        break;
+      case 'burn':
+        lines.push('방어막이 불타 사라짐');
+        break;
+      case 'regen':
+        lines.push(`재생 HP +${e.amount}`);
+        break;
       default:
         break;
     }
@@ -144,6 +165,12 @@ export function previewMove(s: BoardSnapshot, to: number): MovePreview | null {
   const merch = r.events.find((e) => e.kind === 'merchant');
   if (merch && merch.kind === 'merchant') parts.push(merch.ok ? '-30G' : '거래 불가');
   if (r.events.some((e) => e.kind === 'guard')) parts.push('가시 막음');
+  const bash = r.events.find((e) => e.kind === 'bash');
+  if (bash && bash.kind === 'bash' && bash.index >= 0) parts.push(`강타 ${bash.amount}`);
+  if (r.events.some((e) => e.kind === 'torch')) parts.push('횃불');
+  const steal = r.events.find((e) => e.kind === 'steal');
+  if (steal && steal.kind === 'steal') parts.push(`-${steal.amount}G`);
+  if (r.events.some((e) => e.kind === 'burn')) parts.push('방어막X');
   if (r.events.some((e) => e.kind === 'weaponBreak' || e.kind === 'smash') && !r.events.some((e) => e.kind === 'equip')) parts.push('무기X');
   if (!parts.length) parts.push(r.consumed.type === 'EMPTY' ? '이동' : '안전');
 

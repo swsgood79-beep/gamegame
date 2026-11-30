@@ -276,7 +276,7 @@ export class BoardRenderer {
   }
 
   private fireEvent(e: GameEvent, c: { x: number; y: number }, consumed: Card, late: boolean): void {
-    const isLate = e.kind === 'spawn' || e.kind === 'toggleSpikes' || e.kind === 'summon' || e.kind === 'lavaSpread' ||
+    const isLate = e.kind === 'spawn' || e.kind === 'toggleSpikes' || e.kind === 'summon' || e.kind === 'lavaSpread' || e.kind === 'regen' ||
       (e.kind === 'damage' && (e.source === 'poison' || e.source === 'venom' || e.source === 'curse'));
     if (isLate !== late) return;
     switch (e.kind) {
@@ -355,6 +355,38 @@ export class BoardRenderer {
       case 'lavaBoost':
         this.floatText('용암 열기 ATK+2', c.x, c.y + 50, '#fb923c', 14);
         this.burst(c.x, c.y + 60, ['#f97316', '#facc15'], 12, 0.2, -0.0003);
+        break;
+      case 'bash':
+        if (e.index >= 0) {
+          const q = this.center(e.index);
+          this.burst(q.x, q.y, ['#e2e8f0', '#38bdf8', '#ffffff'], 22, 0.4);
+          this.floatText(e.killed ? '강타 처치!' : `강타 -${e.amount}`, q.x, q.y - 30, '#bae6fd', 18);
+          this.shake(8);
+          audio.play('block');
+        }
+        break;
+      case 'trade':
+        this.floatText(e.hp > 0 ? `-${e.gold}G → HP +${e.hp}` : '거래 불가', c.x, c.y - 40, e.hp > 0 ? '#fde68a' : '#cbd5e1', 16);
+        audio.play(e.hp > 0 ? 'coin' : 'denied');
+        break;
+      case 'torch':
+        this.floatText('횃불! 가시 OFF', c.x, c.y - 40, '#fdba74', 17);
+        this.burst(c.x, c.y - 20, ['#f97316', '#facc15', '#fde68a'], 20, 0.25, -0.0004);
+        audio.play('whoosh');
+        break;
+      case 'steal':
+        this.floatText(`-${e.amount}G 도둑!`, c.x + 20, c.y + 30, '#fca5a5', 15);
+        audio.play('denied');
+        break;
+      case 'corrode':
+        this.floatText('무기 부식!', c.x, c.y + 50, '#a3e635', 14);
+        break;
+      case 'burn':
+        this.floatText('방어막 소각!', c.x, c.y + 40, '#fb923c', 14);
+        this.burst(c.x, c.y + 20, ['#f97316', '#ef4444'], 12, 0.2, -0.0003);
+        break;
+      case 'regen':
+        this.floatText(`재생 +${e.amount}`, c.x - 30, c.y + 10, '#86efac', 15);
         break;
       case 'guard':
         this.floatText('방패로 막음!', c.x, c.y - 40, '#e2e8f0', 16);

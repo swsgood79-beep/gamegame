@@ -11,6 +11,7 @@ const CELL: Record<CardType, string> = {
   BOMB: '🟧',
   HOLY: '⬜',
   MERCHANT: '🟨',
+  TOOL: '🟦',
   SPIKES: '🟥',
   POTION: '🟦',
   TREASURE: '🟨',

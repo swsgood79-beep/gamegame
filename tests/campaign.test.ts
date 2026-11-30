@@ -42,8 +42,10 @@ describe('boss countdown', () => {
     const st = stageById('1-5')!;
     let s = createInitialState(buildCampaignDeck(st, defaultPresets()[0]), 'NONE', { maxHp: 99, terrain: st.terrain, objective: st.objective });
     const first = turnsUntilBoss(s)!.turns;
-    expect(first).toBeGreaterThanOrEqual(23);
-    expect(first).toBeLessThanOrEqual(25);
+    // 보스는 덱 마지막 3장 안: (덱 길이 - 첫 보드 8장)번째 이동 전후 2턴 범위
+    const last = s.deck.length - 8;
+    expect(first).toBeGreaterThanOrEqual(last - 2);
+    expect(first).toBeLessThanOrEqual(last);
     for (let t = 1; t <= first; t++) {
       s.hero.hp = 99;
       const r = applyMove(s, legalMoves(s)[0])!;

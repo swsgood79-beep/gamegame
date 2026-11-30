@@ -57,6 +57,13 @@
 - 밸런스 테스트: `tests/campaign.test.ts`가 20스테이지 모두 기본 "균형형" 가방으로 솔버 클리어 가능한지 확인.
 - 신규 그림 프롬프트: `docs/gemini_prompts_v4_expansion.pdf`. 정예는 전용 PNG가 없으면 기본 몬스터 일러스트로 대체(`PNG_FALLBACK`).
 
+## v2.1 카드·몬스터 확장
+- 신규 몬스터 6종(패턴): 도둑 고블린 STEAL(피해 시 골드 -10), 산성 젤리 CORRODE(무기 내구 -1 추가), 구울 POISON·언데드, 망령 PIERCE(무기 ATK 절반)·언데드, 가고일 ARMORED(무기 ATK -2), 불꽃 임프 BURN(방어막 소각). 챕터 1~4에 배치.
+- 신규 가방 카드 4장: 재생의 물약(POTION, HP+1 후 3턴간 +1, `hero.regen`), 횃불(TOOL, 가시 전부 OFF + 5턴간 배너에 다음 3장, `hero.torch`), 방패 강타(TOOL, 방어막+2 후 인접 최강 적에 방어막만큼 피해), 상인 호출(TOOL, 10G당 HP+1 최대 5). 해금: 1-2 횃불, 1-3 재생, 2-1 강타, 3-1 상인 호출.
+- 덱 장수: 3챕터 +4, 4챕터 +6장(보스 등장 턴도 그만큼 늦어짐). 3-4 제한 26턴, 4-1은 무기·포션 보급 추가.
+- 신규 몬스터는 전용 PNG 전까지 기본 일러스트 + 색 필터(`FALLBACK_FILTER`). 그림 프롬프트: `docs/gemini_prompts_v5_cards.pdf`.
+- 솔버 평가: 덱 소진 후 남은 몬스터 페널티 90(마지막 적을 피하지 않게). 도감은 20장씩 페이지.
+
 ## 앱 아이콘 · 스플래시 · 로고
 - `src/assets/sprites/logo.png` 가 있으면 메뉴 타이틀을 로고 일러스트로 표시(없으면 글자 타이틀).
 - `resources/icon.png`(1024), `resources/splash.png`(세로 원본), `resources/splash-square.png`(2732 정사각형, Capacitor assets용). 웹 파비콘·홈 화면 아이콘은 `public/`.

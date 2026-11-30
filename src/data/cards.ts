@@ -24,6 +24,13 @@ export const CARD_DEFS: Record<string, CardDef> = {
   spider: { id: 'spider', type: 'MONSTER', name: '독거미', value: 3, spriteKey: 'spider', pattern: 'POISON', desc: '피해를 입히면 3턴간 중독(턴마다 -1). 포션으로 해독.' },
   goblin: { id: 'goblin', type: 'MONSTER', name: '고블린', value: 4, spriteKey: 'goblin', desc: '교활한 녹색 약탈자.' },
   skeleton: { id: 'skeleton', type: 'MONSTER', name: '해골 병사', value: 5, spriteKey: 'skeleton', undead: true, desc: '던전을 지키는 망자의 병사. 언데드.' },
+  // ── v2.1 챕터별 신규 몬스터
+  thief_goblin: { id: 'thief_goblin', type: 'MONSTER', name: '도둑 고블린', value: 3, spriteKey: 'thief_goblin', pattern: 'STEAL', desc: '피해를 입히면 골드 10을 훔쳐 간다.' },
+  gel_cube: { id: 'gel_cube', type: 'MONSTER', name: '산성 젤리', value: 4, spriteKey: 'gel_cube', pattern: 'CORRODE', desc: '산성 몸이 무기를 녹인다. 싸우면 무기 내구도가 1 더 깎인다.' },
+  ghoul: { id: 'ghoul', type: 'MONSTER', name: '구울', value: 4, spriteKey: 'ghoul', pattern: 'POISON', undead: true, desc: '썩은 발톱. 피해를 입히면 3턴 중독. 언데드.' },
+  wraith: { id: 'wraith', type: 'MONSTER', name: '망령', value: 5, spriteKey: 'wraith', pattern: 'PIERCE', undead: true, desc: '실체가 흐릿해 무기 ATK가 절반만 통한다. 언데드.' },
+  gargoyle: { id: 'gargoyle', type: 'MONSTER', name: '가고일', value: 6, spriteKey: 'gargoyle', pattern: 'ARMORED', desc: '돌 피부. 무기 ATK가 2 덜 통한다.' },
+  imp: { id: 'imp', type: 'MONSTER', name: '불꽃 임프', value: 4, spriteKey: 'imp', pattern: 'BURN', desc: '전투 후 방어막을 모두 태워 없앤다.' },
   tomb_skeleton: { id: 'tomb_skeleton', type: 'MONSTER', name: '소환된 해골', value: 3, spriteKey: 'skeleton', undead: true, desc: '저주받은 묘비가 3턴마다 불러내는 해골. 언데드.' },
 
   // ── v2.0 정예 몬스터 (현상금 사냥 대상)
@@ -51,6 +58,10 @@ export const CARD_DEFS: Record<string, CardDef> = {
 
   antidote: { id: 'antidote', type: 'POTION', name: '해독 엘릭서', value: 2, spriteKey: 'antidote', desc: 'HP +2, 중독 해독, 5턴간 중독 면역.' },
   iron_shield: { id: 'iron_shield', type: 'ARMOR', name: '철벽 방패', value: 5, spriteKey: 'iron_shield', desc: '방어막 +5, 다음 가시 피해 1회 무효.' },
+  regen_potion: { id: 'regen_potion', type: 'POTION', name: '재생의 물약', value: 1, spriteKey: 'regen_potion', desc: 'HP +1, 그리고 3턴 동안 턴마다 HP +1 (총 +4). 중독 해독.' },
+  torch: { id: 'torch', type: 'TOOL', name: '횃불', value: 5, spriteKey: 'torch', desc: '보드의 가시 함정을 모두 끄고, 5턴 동안 다음 카드 3장을 미리 보여준다.' },
+  shield_bash: { id: 'shield_bash', type: 'TOOL', name: '방패 강타', value: 2, spriteKey: 'shield_bash', desc: '방어막 +2, 그리고 이 칸에 붙은 가장 강한 적 1장에 방어막 수치만큼 피해.' },
+  merchant_call: { id: 'merchant_call', type: 'TOOL', name: '상인 호출', value: 10, spriteKey: 'merchant_call', desc: '골드 10G당 HP +1로 바꾼다 (최대 +5).' },
   bomb: { id: 'bomb', type: 'BOMB', name: '폭탄 통', value: 3, spriteKey: 'bomb', desc: '밟으면 상하좌우 카드에 피해 3. 몬스터는 공격력이 3 깎이고, 보물은 부서진다.' },
   holy_water: { id: 'holy_water', type: 'HOLY', name: '성수', value: 5, spriteKey: 'holy_water', desc: '보드에서 가장 강한 언데드 1장에 피해 5 + 중독 해독.' },
   merchant: { id: 'merchant', type: 'MERCHANT', name: '떠돌이 상인', value: 30, spriteKey: 'merchant', desc: '30G를 내고 HP +4, 장착 무기 내구도 +2. 골드가 모자라면 그냥 지나간다.' },
@@ -71,6 +82,8 @@ export const BESTIARY_ORDER = [
   'dagger', 'iron_sword', 'steel_sword', 'red_potion', 'blue_elixir', 'armor', 'key',
   'spikes', 'big_spikes', 'chest', 'gem', 'gold_chest', 'locked_chest',
   // v2.0
+  'thief_goblin', 'gel_cube', 'ghoul', 'wraith', 'gargoyle', 'imp',
+  'regen_potion', 'torch', 'shield_bash', 'merchant_call',
   'elite_goblin', 'skeleton_knight', 'elite_mimic', 'guardian', 'dragon',
   'vamp_dagger', 'silver_sword', 'cursed_sword', 'antidote', 'iron_shield', 'bomb', 'holy_water', 'merchant',
 ];
@@ -117,6 +130,7 @@ export const TYPE_LABEL: Record<CardType, string> = {
   BOMB: 'BOMB',
   HOLY: 'HOLY',
   MERCHANT: 'MERCHANT',
+  TOOL: 'TOOL',
   SPIKES: 'SPIKES',
   TREASURE: 'TREASURE',
   EMPTY: '',
@@ -135,6 +149,7 @@ export const TYPE_COLOR: Record<CardType, { border: string; light: string; dark:
   BOMB: { border: '#ea580c', light: '#fdba74', dark: '#7c2d12', inner: '#3a2418' },
   HOLY: { border: '#e2e8f0', light: '#ffffff', dark: '#64748b', inner: '#1e3a5f' },
   MERCHANT: { border: '#ca8a04', light: '#fde047', dark: '#713f12', inner: '#3f3a1e' },
+  TOOL: { border: '#0d9488', light: '#99f6e4', dark: '#134e4a', inner: '#1f3b3a' },
   SPIKES: { border: '#ef4444', light: '#fca5a5', dark: '#991b1b', inner: '#4a2a24' },
   TREASURE: { border: '#f59e0b', light: '#fcd34d', dark: '#b45309', inner: '#b9772f' },
   EMPTY: { border: '#3b2214', light: '#5c381f', dark: '#2e1b0f', inner: '#2e1b0f' },

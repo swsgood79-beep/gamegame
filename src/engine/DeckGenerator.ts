@@ -301,7 +301,9 @@ export interface AbyssFloor {
 export function buildAbyssFloor(floor: number, preset: BagDeckPreset, runSeed: number): AbyssFloor {
   const rng = mulberry32((runSeed ^ Math.imul(floor, 0x9e3779b1)) >>> 0);
   const pick = <T>(arr: T[]): T => arr[Math.floor(rng() * arr.length)];
-  const monsters = ['slime', 'bat', 'spider', 'goblin', 'skeleton', 'goblin', 'skeleton', 'mimic'];
+  const monsters = ['slime', 'bat', 'spider', 'goblin', 'skeleton', 'goblin', 'skeleton', 'mimic', 'thief_goblin', 'gel_cube'];
+  if (floor >= 3) monsters.push('ghoul', 'wraith');
+  if (floor >= 6) monsters.push('gargoyle', 'imp');
   const ids: string[] = [];
   for (let i = 0; i < 11; i++) ids.push(pick(monsters));
   ids.push('spikes', pick(['spikes', 'big_spikes']));
