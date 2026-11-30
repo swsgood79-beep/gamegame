@@ -82,7 +82,8 @@ export function drawCardFace(ctx: CanvasRenderingContext2D, card: Card, x: numbe
   const sScale = card.type === 'BOSS' ? 6 : 5;
   if (hasPng(sprite)) {
     // 일러스트: 아트 패널(약 130x132)을 꽉 채우되 이름 줄은 비워 둔다
-    drawSpriteSized(ctx, sprite, cx, ay + 54, card.type === 'BOSS' ? 112 : 102);
+    // 모든 카드가 같은 바닥선(ay+110)·같은 기준 키(94px)를 공유 → 몬스터/용사 크기 비율 일치
+    drawSpriteSized(ctx, sprite, cx, ay + 110 - 47, 94);
   } else drawSpriteCentered(ctx, sprite, cx, ay + 50, sScale);
   if (card.locked) drawSpriteCentered(ctx, 'lock', cx, ay + 64, 3);
   if (card.pattern === 'POISON') {

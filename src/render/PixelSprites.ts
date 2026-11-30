@@ -808,6 +808,29 @@ const pngs = new Map<string, HTMLImageElement>();
 /** PNG는 여백 없이 꽉 차게 잘려 있어 매트릭스(16칸, 여백 포함)보다 살짝 크게 그린다 */
 const PNG_BOOST = 1.2;
 
+/**
+ * 월드 크기 비율: 용사 키 = 1.0 기준으로 각 그림의 "키(높이)"를 정한다.
+ * 그림 파일마다 꽉 차게 잘려 있으므로, 이 표가 없으면 슬라임이 골렘만큼 커 보인다.
+ * float = 바닥에서 떠 있는 정도 (기준 크기 대비 비율, 날아다니는 몬스터용)
+ */
+const WORLD: Record<string, { h: number; float?: number }> = {
+  hero: { h: 1.0 },
+  hero_rogue: { h: 0.97 },
+  hero_cleric: { h: 0.97 },
+  goblin: { h: 0.9 },
+  skeleton: { h: 0.98 },
+  slime: { h: 0.55 },
+  bat: { h: 0.5, float: 0.32 },
+  spider: { h: 0.6 },
+  mimic: { h: 0.72 },
+  orc: { h: 1.18 },
+  lich: { h: 1.18, float: 0.04 },
+  golem: { h: 1.18 },
+  potion_red: { h: 0.7 },
+};
+/** 너비 상한 (기준 크기 대비). 날개 넓은 박쥐 등이 카드 밖으로 나가지 않게 */
+const MAX_W = 1.3;
+
 export async function loadPngSprites(): Promise<number> {
   const urls = import.meta.glob('../assets/sprites/*.png', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
   await Promise.all(
@@ -832,20 +855,36 @@ export function hasPng(key: string): boolean {
   return pngs.has(key);
 }
 
-function drawPng(ctx: CanvasRenderingContext2D, img: CanvasImageSource, x: number, y: number, size: number): void {
+function drawPngRect(ctx: CanvasRenderingContext2D, img: CanvasImageSource, x: number, y: number, w: number, h: number): void {
   // 고해상도 일러스트는 부드럽게 축소해야 선명하다 (도트 매트릭스는 계속 nearest)
   const prev = ctx.imageSmoothingEnabled;
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(img, Math.round(x), Math.round(y), Math.round(size), Math.round(size));
+  ctx.drawImage(img, Math.round(x), Math.round(y), Math.round(w), Math.round(h));
   ctx.imageSmoothingEnabled = prev;
 }
 
-/** 크기를 직접 지정해 중심 기준으로 그리기 (PNG 우선) */
-export function drawSpriteSized(ctx: CanvasRenderingContext2D, key: string, cx: number, cy: number, size: number): void {
+/** 기준 크기(용사 키) 안에서 월드 비율대로 그릴 실제 너비/높이 */
+function worldBox(key: string, img: HTMLImageElement, size: number): { w: number; h: number; float: number } {
+  const meta = WORLD[key] ?? { h: 1 };
+  let h = size * meta.h;
+  let w = h * (img.naturalWidth / img.naturalHeight);
+  if (w > size * MAX_W) {
+    const k = (size * MAX_W) / w;
+    w *= k;
+    h *= k;
+  }
+  return { w, h, float: (meta.float ?? 0) * size };
+}
+
+/** 중심 기준, size = 용사 키에 해당하는 기준 크기 (PNG 우선) */
+export function drawSpriteSized(ctx: CanvasRenderingContext2D, key: string, cx: number, cy: number, size: number, src?: CanvasImageSource): void {
   const img = pngs.get(key);
   if (img) {
-    drawPng(ctx, img, cx - size / 2, cy - size / 2, size);
+    const b = worldBox(key, img, size);
+    // 높이가 작은 몬스터도 같은 바닥선에 서도록 아래쪽 기준으로 맞춘 뒤 중심 정렬
+    const floor = cy + size / 2;
+    drawPngRect(ctx, src ?? img, cx - b.w / 2, floor - b.h - b.float, b.w, b.h);
     return;
   }
   const { w, h } = spriteSize(key);
@@ -855,9 +894,8 @@ export function drawSpriteSized(ctx: CanvasRenderingContext2D, key: string, cx: 
 
 /** (x, y) 좌상단 기준으로 정수 배율 픽셀 퍼펙트 렌더링 */
 export function drawSprite(ctx: CanvasRenderingContext2D, key: string, x: number, y: number, scale: number): void {
-  const img = pngs.get(key);
-  if (img) {
-    drawPng(ctx, img, x, y, 16 * scale);
+  if (pngs.has(key)) {
+    drawSpriteSized(ctx, key, x + 8 * scale, y + 8 * scale, 16 * scale);
     return;
   }
   const cv = spriteCanvas(key);
@@ -889,8 +927,7 @@ export function drawSilhouetteCentered(ctx: CanvasRenderingContext2D, key: strin
     cache.set(ck, cv);
   }
   if (img) {
-    const size = 16 * scale * PNG_BOOST;
-    drawPng(ctx, cv, cx - size / 2, cy - size / 2, size);
+    drawSpriteSized(ctx, key, cx, cy, 16 * scale * PNG_BOOST, cv);
     return;
   }
   ctx.drawImage(cv, Math.round(cx - (cv.width * scale) / 2), Math.round(cy - (cv.height * scale) / 2), cv.width * scale, cv.height * scale);
