@@ -755,6 +755,14 @@ SPRITES.heart_blue = recolor('heart', { R: 'B', r: 'b' });
 SPRITES.heart_grey = recolor('heart', { R: 'g', r: 'G', W: 'w' });
 SPRITES.heart_gold = recolor('heart', { R: 'Y', r: 'y', W: 'U' });
 SPRITES.skull_small = SPRITES.skull;
+// 변형 룰 아이콘: PNG(mod_*.png)가 없을 때 쓰는 도트 대체 그림
+SPRITES.mod_boss_rush = SPRITES.orc;
+SPRITES.mod_poison_floor = SPRITES.poison;
+SPRITES.mod_double_damage = SPRITES.crossed;
+SPRITES.mod_fragile_blade = SPRITES.glass_sword;
+SPRITES.mod_spike_maze = SPRITES.spikes_on;
+SPRITES.mod_no_healing = SPRITES.no_heal;
+SPRITES.mod_greed_curse = SPRITES.gem;
 SPRITES.claw_grey = recolor('claw', { R: 'g', r: 'G', W: 'w' });
 SPRITES.claw_steel = recolor('claw', { R: 'g', r: 'G', W: 'W' });
 SPRITES.locked_chest = recolor('chest', { y: 'G', Y: 'w', N: 'n', n: 'D' });
@@ -827,6 +835,18 @@ const WORLD: Record<string, { h: number; float?: number }> = {
   lich: { h: 1.18, float: 0.04 },
   golem: { h: 1.18 },
   potion_red: { h: 0.7 },
+  potion_blue: { h: 0.7 },
+  dagger: { h: 0.62 },
+  sword: { h: 0.8 },
+  steel_sword: { h: 0.86 },
+  armor: { h: 0.72 },
+  key: { h: 0.74 },
+  spikes_on: { h: 0.72 },
+  spikes_off: { h: 0.52 },
+  chest: { h: 0.62 },
+  gem: { h: 0.64 },
+  gold_chest: { h: 0.7 },
+  locked_chest: { h: 0.68 },
 };
 /** 너비 상한 (기준 크기 대비). 날개 넓은 박쥐 등이 카드 밖으로 나가지 않게 */
 const MAX_W = 1.3;
@@ -853,6 +873,25 @@ export async function loadPngSprites(): Promise<number> {
 
 export function hasPng(key: string): boolean {
   return pngs.has(key);
+}
+
+export function getPng(key: string): HTMLImageElement | undefined {
+  return pngs.get(key);
+}
+
+/** 매트릭스 기준 크기(작은 아이콘은 8~10칸)를 PNG 그릴 상자 크기로 사용 */
+function matrixBox(key: string, scale: number): { box: number; m: number } {
+  const { w, h } = spriteSize(key);
+  const m = Math.max(w, h) || 16;
+  return { box: m * scale, m };
+}
+
+/** 그림을 사각형에 꽉 채워 그리기 (카드 뒷면, 배경) */
+export function drawPngFill(ctx: CanvasRenderingContext2D, key: string, x: number, y: number, w: number, h: number): boolean {
+  const img = pngs.get(key);
+  if (!img) return false;
+  drawPngRect(ctx, img, x, y, w, h);
+  return true;
 }
 
 function drawPngRect(ctx: CanvasRenderingContext2D, img: CanvasImageSource, x: number, y: number, w: number, h: number): void {
@@ -895,7 +934,8 @@ export function drawSpriteSized(ctx: CanvasRenderingContext2D, key: string, cx: 
 /** (x, y) 좌상단 기준으로 정수 배율 픽셀 퍼펙트 렌더링 */
 export function drawSprite(ctx: CanvasRenderingContext2D, key: string, x: number, y: number, scale: number): void {
   if (pngs.has(key)) {
-    drawSpriteSized(ctx, key, x + 8 * scale, y + 8 * scale, 16 * scale);
+    const { box } = matrixBox(key, scale);
+    drawSpriteSized(ctx, key, x + box / 2, y + box / 2, box);
     return;
   }
   const cv = spriteCanvas(key);
@@ -927,7 +967,8 @@ export function drawSilhouetteCentered(ctx: CanvasRenderingContext2D, key: strin
     cache.set(ck, cv);
   }
   if (img) {
-    drawSpriteSized(ctx, key, cx, cy, 16 * scale * PNG_BOOST, cv);
+    const { box, m } = matrixBox(key, scale);
+    drawSpriteSized(ctx, key, cx, cy, box * (m >= 16 ? PNG_BOOST : 1), cv);
     return;
   }
   ctx.drawImage(cv, Math.round(cx - (cv.width * scale) / 2), Math.round(cy - (cv.height * scale) / 2), cv.width * scale, cv.height * scale);
@@ -936,7 +977,8 @@ export function drawSilhouetteCentered(ctx: CanvasRenderingContext2D, key: strin
 /** 중심 좌표 기준 렌더링 */
 export function drawSpriteCentered(ctx: CanvasRenderingContext2D, key: string, cx: number, cy: number, scale: number): void {
   if (pngs.has(key)) {
-    drawSpriteSized(ctx, key, cx, cy, 16 * scale * PNG_BOOST);
+    const { box, m } = matrixBox(key, scale);
+    drawSpriteSized(ctx, key, cx, cy, box * (m >= 16 ? PNG_BOOST : 1));
     return;
   }
   const { w, h } = spriteSize(key);

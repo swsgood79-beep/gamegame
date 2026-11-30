@@ -2,7 +2,7 @@ import { TYPE_COLOR, TYPE_LABEL } from '../data/cards';
 import type { Card, HeroStats, ModifierId } from '../data/types';
 import type { SkinDef } from '../data/skins';
 import { cutRect, OUTLINE, text } from './Draw';
-import { drawSprite, drawSpriteCentered, drawSpriteSized, hasPng } from './PixelSprites';
+import { drawPngFill, drawSprite, drawSpriteCentered, drawSpriteSized, hasPng } from './PixelSprites';
 
 export const CARD_W = 152;
 export const CARD_H = 182;
@@ -85,7 +85,7 @@ export function drawCardFace(ctx: CanvasRenderingContext2D, card: Card, x: numbe
     // 모든 카드가 같은 바닥선(ay+110)·같은 기준 키(94px)를 공유 → 몬스터/용사 크기 비율 일치
     drawSpriteSized(ctx, sprite, cx, ay + 110 - 47, 94);
   } else drawSpriteCentered(ctx, sprite, cx, ay + 50, sScale);
-  if (card.locked) drawSpriteCentered(ctx, 'lock', cx, ay + 64, 3);
+  if (card.locked && !hasPng(sprite)) drawSpriteCentered(ctx, 'lock', cx, ay + 64, 3);
   if (card.pattern === 'POISON') {
     drawSpriteCentered(ctx, 'drop', ax + aw - 14, ay + 16, 3);
   } else if (card.pattern === 'BREAK') {
@@ -199,6 +199,7 @@ export function drawCardFace(ctx: CanvasRenderingContext2D, card: Card, x: numbe
 export function drawCardBack(ctx: CanvasRenderingContext2D, skin: SkinDef, x: number, y: number, w = CARD_W, h = CARD_H): void {
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
   ctx.fillRect(x + Math.round(w * 0.04), y + Math.round(h * 0.045), w, h);
+  if (drawPngFill(ctx, `back_${skin.id}`, x, y, w, h)) return;
   cutRect(ctx, x, y, w, h, OUTLINE, Math.max(2, Math.round(w / 25)));
   const b = Math.max(3, Math.round(w / 20));
   cutRect(ctx, x + 3, y + 3, w - 6, h - 6, skin.trim, 3);

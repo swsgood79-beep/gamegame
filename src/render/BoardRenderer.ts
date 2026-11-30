@@ -6,7 +6,7 @@ import { ADJ, effectiveValue, HERO_CARD } from '../engine/Rules';
 import { previewMove, TONE_COLORS, type MovePreview } from '../engine/Preview';
 import { CARD_H, CARD_W, drawCardBack, drawCardFace, drawEmptySlot } from './CardArt';
 import { clamp01, cutRect, easeInCubic, easeOutBack, easeOutCubic, H, lerp, text, W } from './Draw';
-import { drawSprite, drawSpriteCentered } from './PixelSprites';
+import { drawPngFill, drawSprite, drawSpriteCentered, hasPng } from './PixelSprites';
 
 export const BOARD_X = 30;
 export const BOARD_Y = 190;
@@ -386,8 +386,28 @@ export class BoardRenderer {
   // ───────────────────────── 렌더링 ─────────────────────────
 
   private tableCanvas(skin: SkinDef): HTMLCanvasElement {
-    let cv = this.tableCache.get(skin.id);
+    const usePng = hasPng('table');
+    const cacheKey = `${skin.id}|${usePng}`;
+    let cv = this.tableCache.get(cacheKey);
     if (cv) return cv;
+    if (usePng) {
+      // 일러스트 배경 (2배 해상도 캐시). 클래식 외 스킨은 테이블 색조만 스킨 색으로 물들인다
+      cv = document.createElement('canvas');
+      cv.width = W * 2;
+      cv.height = H * 2;
+      const c = cv.getContext('2d')!;
+      drawPngFill(c, 'table', 0, 0, cv.width, cv.height);
+      if (skin.id !== 'classic_wood') {
+        c.globalCompositeOperation = 'color';
+        c.globalAlpha = 0.55;
+        c.fillStyle = skin.table[1];
+        c.fillRect(0, 0, cv.width, cv.height);
+        c.globalCompositeOperation = 'source-over';
+        c.globalAlpha = 1;
+      }
+      this.tableCache.set(cacheKey, cv);
+      return cv;
+    }
     cv = document.createElement('canvas');
     cv.width = W;
     cv.height = H;
@@ -432,13 +452,14 @@ export class BoardRenderer {
     for (const [x, y] of [[6, 300], [14, 330], [508, 420], [500, 446], [8, 640], [512, 606], [10, 748], [470, 768]]) {
       drawSprite(c, 'coin', x, y, 3);
     }
-    this.tableCache.set(skin.id, cv);
+    this.tableCache.set(cacheKey, cv);
     return cv;
   }
 
   drawTable(ctx: CanvasRenderingContext2D, skin: SkinDef, withCandle = true): void {
-    ctx.drawImage(this.tableCanvas(skin), 0, 0);
-    if (withCandle) this.drawCandle(ctx, 4, 116);
+    ctx.drawImage(this.tableCanvas(skin), 0, 0, W, H);
+    // 일러스트 배경에는 촛불이 이미 그려져 있다
+    if (withCandle && !hasPng('table')) this.drawCandle(ctx, 4, 116);
   }
 
   drawCandle(ctx: CanvasRenderingContext2D, x: number, y: number): void {

@@ -13,7 +13,7 @@
 - `src/engine/GameEngine.ts` — 상태 머신(PLAYER_TURN/ANIMATING/GAME_OVER/VICTORY), Undo 스냅샷, 부활.
 - `src/engine/DeckGenerator.ts` — 데일리/스테이지 레시피, Mulberry32 셔플, 보스는 마지막 3장, 정적 모디파이어 적용, 시드 검증 루프(최대 20회).
 - `src/engine/Solver.ts` — 레벨 BFS + 상태 해시 중복 제거 + 프런티어 폭 제한. `canClear`(시드 검증), `findBestFirstMove`(HINT, MAX_NODES=5000, ~5-10ms).
-- `src/render/PixelSprites.ts` — 문자 매트릭스 스프라이트 + PNG 레이어. **OS 이모지 금지.** `src/assets/sprites/<스프라이트키>.png`가 있으면 PNG 일러스트 우선, 없으면 매트릭스로 대체. 새 PNG는 흰 배경 제거 → 여백 없이 크롭 → 긴 변 256px(비율 유지)로 넣고, `PixelSprites.ts`의 `WORLD` 표에 용사 키 1.0 기준 높이 비율을 추가한다(모든 카드가 같은 바닥선에 섬). 이미지 생성 프롬프트는 Claude Docs 문서 "9칸 던전 — 제미나이 이미지 프롬프트".
+- `src/render/PixelSprites.ts` — 문자 매트릭스 스프라이트 + PNG 레이어. **OS 이모지 금지.** `src/assets/sprites/<스프라이트키>.png`가 있으면 PNG 일러스트 우선, 없으면 매트릭스로 대체. 새 PNG는 흰 배경 제거 → 여백 없이 크롭 → 긴 변 256px(비율 유지)로 넣고, `PixelSprites.ts`의 `WORLD` 표에 용사 키 1.0 기준 높이 비율을 추가한다(모든 카드가 같은 바닥선에 섬). 특수 키: `back_<스킨id>.png`(카드 뒷면, 304×364로 꽉 채움), `table.png`(배경, 비클래식 스킨은 색조만 입힘, 촛불 포함), `heart/coin/shield/drop.png`(HUD·배지 아이콘, 매트릭스 크기 상자에 맞춤), `mod_<룰>.png`(데일리 변형 룰 아이콘). 이미지 생성 프롬프트: Claude Docs 문서 "9칸 던전 — 제미나이 이미지 프롬프트"(1차), `docs/gemini_prompts_v2.pdf`(2차).
 - `src/render/BoardRenderer.ts` — 보드/트윈(이동 180ms, 팝인 140ms)/파티클/흔들림/플로팅 텍스트.
 - `src/render/UIManager.ts` — 캔버스 즉시모드 UI(HUD, 콘솔, 메뉴, 데일리 캘린더, 스킨, 상점, Mock 광고/결제, 결과).
 - `src/core/Monetization.ts` — `MonetizationBridge` 인터페이스 + 웹 Mock. 네이티브 빌드 시 같은 인터페이스로 교체.
