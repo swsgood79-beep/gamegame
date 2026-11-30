@@ -1,12 +1,12 @@
-import type { BoardSnapshot, Card, GameEvent, MoveResult } from '../data/types';
+import type { BoardSnapshot, Card, GameEvent, MoveResult, TerrainType } from '../data/types';
 import type { SkinDef } from '../data/skins';
 import { audio } from '../core/AudioSynth';
 import { mulberry32 } from '../core/PRNG';
-import { ADJ, effectiveValue, HERO_CARD } from '../engine/Rules';
+import { effectiveValue, HERO_CARD, legalMoves } from '../engine/Rules';
 import { previewMove, TONE_COLORS, type MovePreview } from '../engine/Preview';
 import { CARD_H, CARD_W, drawCardBack, drawCardFace, drawEmptySlot } from './CardArt';
 import { clamp01, cutRect, easeInCubic, easeOutBack, easeOutCubic, H, lerp, text, W } from './Draw';
-import { drawPngFill, drawSprite, drawSpriteCentered, getPng, hasPng } from './PixelSprites';
+import { drawPngFill, drawSprite, drawSpriteCentered, drawSpriteSized, getPng, hasPng } from './PixelSprites';
 
 export const BOARD_X = 30;
 export const BOARD_Y = 190;
@@ -103,7 +103,7 @@ export class BoardRenderer {
     if (this.pvState !== s) {
       this.pvState = s;
       this.pv.clear();
-      for (const j of ADJ[s.heroIndex]) {
+      for (const j of legalMoves(s)) {
         const p = previewMove(s, j);
         if (p) this.pv.set(j, p);
       }
@@ -275,12 +275,13 @@ export class BoardRenderer {
   }
 
   private fireEvent(e: GameEvent, c: { x: number; y: number }, consumed: Card, late: boolean): void {
-    const isLate = e.kind === 'spawn' || e.kind === 'toggleSpikes' || (e.kind === 'damage' && (e.source === 'poison' || e.source === 'venom'));
+    const isLate = e.kind === 'spawn' || e.kind === 'toggleSpikes' || e.kind === 'summon' || e.kind === 'lavaSpread' ||
+      (e.kind === 'damage' && (e.source === 'poison' || e.source === 'venom' || e.source === 'curse'));
     if (isLate !== late) return;
     switch (e.kind) {
       case 'damage': {
-        if (e.source === 'poison' || e.source === 'venom') {
-          this.floatText(`-${e.amount} ${e.source === 'venom' ? '중독' : '독'}`, c.x, c.y - 30, '#a3e635', 18);
+        if (e.source === 'poison' || e.source === 'venom' || e.source === 'curse') {
+          this.floatText(`-${e.amount} ${e.source === 'venom' ? '중독' : e.source === 'curse' ? '저주' : '독'}`, c.x, c.y - 30, e.source === 'curse' ? '#c084fc' : '#a3e635', 18);
           this.burst(c.x, c.y + 40, ['#84cc16', '#3f6212', '#bef264'], 14, 0.15, -0.0002);
           this.heroFlash = 1;
           this.heroFlashColor = '#84cc16';
@@ -327,6 +328,45 @@ export class BoardRenderer {
       case 'smash':
         this.floatText('무기 분쇄!', c.x, c.y + 50, '#fb7185', 16);
         this.shake(10);
+        break;
+      case 'bomb':
+        for (const k of e.cells) {
+          const q = this.center(k);
+          this.burst(q.x, q.y, ['#f97316', '#facc15', '#ef4444', '#140d09'], 26, 0.45);
+        }
+        this.burst(c.x, c.y, ['#fde68a', '#f97316'], 30, 0.5);
+        this.floatText('콰광!', c.x, c.y - 40, '#fb923c', 26);
+        this.shake(14);
+        audio.play('bossHit');
+        break;
+      case 'holy':
+        if (e.index >= 0) {
+          const q = this.center(e.index);
+          this.burst(q.x, q.y, ['#ffffff', '#bae6fd', '#fde68a'], 30, 0.35, -0.0004);
+          this.floatText(e.killed ? '정화!' : '-5', q.x, q.y - 30, '#e0f2fe', 20);
+        }
+        audio.play('heal');
+        break;
+      case 'merchant':
+        this.floatText(e.ok ? '거래 성사 -30G' : '골드 부족', c.x, c.y - 40, e.ok ? '#fde68a' : '#cbd5e1', 16);
+        audio.play(e.ok ? 'coin' : 'denied');
+        break;
+      case 'lavaBoost':
+        this.floatText('용암 열기 ATK+2', c.x, c.y + 50, '#fb923c', 14);
+        this.burst(c.x, c.y + 60, ['#f97316', '#facc15'], 12, 0.2, -0.0003);
+        break;
+      case 'guard':
+        this.floatText('방패로 막음!', c.x, c.y - 40, '#e2e8f0', 16);
+        audio.play('block');
+        break;
+      case 'immune':
+        this.floatText(`중독 면역 ${e.turns}턴`, c.x, c.y + 40, '#86efac', 14);
+        break;
+      case 'lifesteal':
+        this.floatText(`흡혈 +${e.amount}`, c.x + 30, c.y + 20, '#f87171', 15);
+        break;
+      case 'objective':
+        this.floatText('목표 달성!', c.x, c.y - 70, '#facc15', 22);
         break;
       case 'block':
         this.floatText(`막기 ${e.amount}`, c.x - 30, c.y - 54, '#e2e8f0', 14);
@@ -381,6 +421,21 @@ export class BoardRenderer {
       case 'spawn':
         audio.play('spawn');
         break;
+      case 'summon': {
+        const q = this.center(e.index);
+        this.burst(q.x, q.y, ['#a855f7', '#581c87', '#e9d5ff'], 24, 0.25, -0.0003);
+        this.floatText('해골 소환!', q.x, q.y - 30, '#d8b4fe', 16);
+        audio.play('curse');
+        break;
+      }
+      case 'lavaSpread': {
+        const q = this.center(e.index);
+        this.burst(q.x, q.y, ['#f97316', '#ef4444', '#facc15'], 30, 0.3, -0.0004);
+        this.floatText('용암화!', q.x, q.y - 30, '#fb923c', 16);
+        this.shake(6);
+        audio.play('bossAppear');
+        break;
+      }
       default:
         break;
     }
@@ -594,7 +649,9 @@ export class BoardRenderer {
 
     for (let i = 0; i < 9; i++) {
       const pos = cellPos(i);
-      drawEmptySlot(ctx, pos.x, pos.y);
+      const t = view.terrain[i];
+      this.drawTerrainFloor(ctx, i, t);
+      if (t !== 'pillar' && t !== 'pit') drawEmptySlot(ctx, pos.x, pos.y);
     }
 
     for (let i = 0; i < 9; i++) {
@@ -661,17 +718,19 @@ export class BoardRenderer {
         card = { ...card, active: !card.active };
       }
       if (card.type === 'EMPTY') continue;
-      if (!a && opts.interactive && i === this.hoverCell && ADJ[view.heroIndex].includes(i)) {
+      if (!a && opts.interactive && i === this.hoverCell && legalMoves(view).includes(i)) {
         this.drawCardTransformed(ctx, card, pos.x, pos.y - 6, 1.04, 1.04, view);
         continue;
       }
       this.drawCardTransformed(ctx, card, pos.x, pos.y, 1, 1, view);
     }
 
+    this.drawTerrainTags(ctx, view);
+
     // 인접 이동 가능 카드 황금 펄스 테두리
     if (opts.interactive && !a) {
       const pulse = 0.5 + 0.5 * Math.sin(this.time / 160);
-      for (const j of ADJ[view.heroIndex]) {
+      for (const j of legalMoves(view)) {
         const pos = cellPos(j);
         ctx.globalAlpha = 0.45 + pulse * 0.55;
         ctx.strokeStyle = '#facc15';
@@ -803,6 +862,89 @@ export class BoardRenderer {
     }
 
     if (this.cutIn) this.drawCutIn(ctx, this.cutIn);
+  }
+
+  // ───────────────────────── v2.0 지형 ─────────────────────────
+
+  /** 카드 아래 바닥: 돌기둥·구덩이는 칸 전체, 나머지 지형은 카드 둘레로 비치는 테두리 */
+  private drawTerrainFloor(ctx: CanvasRenderingContext2D, i: number, t: TerrainType): void {
+    const p = cellPos(i);
+    if (t === 'pillar') {
+      cutRect(ctx, p.x, p.y, CARD_W, CARD_H, '#140d09', 6);
+      cutRect(ctx, p.x + 4, p.y + 4, CARD_W - 8, CARD_H - 8, '#57534e', 4);
+      for (let row = 0; row < 7; row++) {
+        const yy = p.y + 10 + row * 24;
+        ctx.fillStyle = '#44403c';
+        ctx.fillRect(p.x + 8, yy + 20, CARD_W - 16, 3);
+        const off = row % 2 ? 30 : 0;
+        for (let xx = p.x + 8 + off; xx < p.x + CARD_W - 12; xx += 60) ctx.fillRect(xx, yy, 3, 20);
+      }
+      ctx.fillStyle = '#78716c';
+      ctx.fillRect(p.x + 8, p.y + 8, CARD_W - 16, 6);
+      text(ctx, '돌기둥', p.x + CARD_W / 2, p.y + CARD_H / 2, { size: 15, align: 'center', font: 'koBold', color: '#d6d3d1' });
+      return;
+    }
+    if (t === 'pit') {
+      cutRect(ctx, p.x, p.y, CARD_W, CARD_H, '#140d09', 6);
+      const g = ctx.createRadialGradient(p.x + CARD_W / 2, p.y + CARD_H / 2, 8, p.x + CARD_W / 2, p.y + CARD_H / 2, 100);
+      g.addColorStop(0, '#000000');
+      g.addColorStop(0.7, '#1c1410');
+      g.addColorStop(1, '#3b2a20');
+      ctx.fillStyle = g;
+      ctx.fillRect(p.x + 4, p.y + 4, CARD_W - 8, CARD_H - 8);
+      text(ctx, '구덩이', p.x + CARD_W / 2, p.y + CARD_H / 2, { size: 15, align: 'center', font: 'koBold', color: '#78716c' });
+      return;
+    }
+    if (t === 'normal') return;
+    const pulse = 0.5 + 0.5 * Math.sin(this.time / 220 + i);
+    const col = t === 'lava' ? `rgba(249,115,22,${0.55 + pulse * 0.4})` : t === 'fixed_spike' ? 'rgba(239,68,68,0.7)' : t === 'tombstone' ? 'rgba(168,85,247,0.7)' : 'rgba(168,162,158,0.8)';
+    ctx.fillStyle = col;
+    ctx.fillRect(p.x - 6, p.y - 6, CARD_W + 12, CARD_H + 12);
+    if (t === 'crumble') {
+      ctx.fillStyle = '#44403c';
+      for (let k = 0; k < 6; k++) ctx.fillRect(p.x - 6 + k * 28, p.y - 6 + ((k * 37) % 17), 14, 3);
+    }
+  }
+
+  /** 카드 위에 지형 표식(오른쪽 위 원형 배지)과 붕괴로 막힌 칸 표시 */
+  private drawTerrainTags(ctx: CanvasRenderingContext2D, s: BoardSnapshot): void {
+    for (let i = 0; i < 9; i++) {
+      const t = s.terrain[i];
+      if (t === 'normal' || t === 'pillar' || t === 'pit') continue;
+      const p = cellPos(i);
+      const cx = p.x + CARD_W - 2;
+      const cy = p.y + 2;
+      const bg = t === 'lava' ? '#9a3412' : t === 'fixed_spike' ? (s.fixedOn ? '#991b1b' : '#57534e') : t === 'tombstone' ? '#581c87' : '#44403c';
+      ctx.fillStyle = '#140d09';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 17, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 14, 0, Math.PI * 2);
+      ctx.fill();
+      const icon = t === 'lava' ? 'flame_px' : t === 'fixed_spike' ? (s.fixedOn ? 'spikes_on' : 'spikes_off') : t === 'tombstone' ? 'tomb' : 'crack_px';
+      if (icon.startsWith('spikes')) drawSpriteSized(ctx, icon, cx, cy, 22);
+      else drawSpriteCentered(ctx, icon, cx, cy, 2);
+      if (t === 'tombstone') {
+        const left = 3 - (s.turn % 3);
+        text(ctx, String(left), cx + 12, cy + 12, { size: 9, font: 'en', color: '#e9d5ff', outlineW: 2 });
+      }
+    }
+    if (s.blocked >= 0) {
+      const p = cellPos(s.blocked);
+      ctx.fillStyle = 'rgba(20,13,9,0.55)';
+      ctx.fillRect(p.x, p.y, CARD_W, CARD_H);
+      ctx.strokeStyle = '#a8a29e';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(p.x + 30, p.y + 40);
+      ctx.lineTo(p.x + 70, p.y + 90);
+      ctx.lineTo(p.x + 60, p.y + 120);
+      ctx.lineTo(p.x + 120, p.y + 150);
+      ctx.stroke();
+      text(ctx, '붕괴 중', p.x + CARD_W / 2, p.y + CARD_H / 2, { size: 15, align: 'center', font: 'koBold', color: '#e7e5e4' });
+    }
   }
 
   private drawCutIn(ctx: CanvasRenderingContext2D, ci: CutIn): void {

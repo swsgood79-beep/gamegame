@@ -19,7 +19,7 @@ import { H, W } from './render/Draw';
 import { loadPngSprites } from './render/PixelSprites';
 import { UIManager, type UIActions, type UIContext } from './render/UIManager';
 import type { Dir } from './engine/Rules';
-import { isAdjacent } from './engine/Rules';
+import { isLegalMove } from './engine/Rules';
 
 class App implements UIContext, UIActions {
   scene: UIContext['scene'] = 'LOADING';
@@ -247,7 +247,7 @@ class App implements UIContext, UIActions {
   private tryMove(cell: number): void {
     const e = this.engine;
     if (!e || !e.canMove() || this.inputLocked()) return;
-    if (!isAdjacent(e.state.heroIndex, cell)) {
+    if (!isLegalMove(e.state, cell)) {
       // 멀리 있는 카드나 용사를 탭하면 정보 팝업
       this.showCardInfo(cell);
       return;

@@ -32,6 +32,8 @@ export function previewMove(s: BoardSnapshot, to: number): MovePreview | null {
       case 'damage':
         if (e.source === 'venom') lines.push(`중독 피해 -${e.amount}`);
         else if (e.source === 'poison') lines.push(`독 장판 피해 -${e.amount}`);
+        else if (e.source === 'lava') lines.push(e.amount > 0 ? `용암 바닥 HP -${e.amount}` : '용암 피해를 방어막이 흡수');
+        else if (e.source === 'curse') lines.push(`저주받은 검 HP -${e.amount}`);
         else {
           if (e.absorbed > 0) lines.push(`방어막이 ${e.absorbed} 흡수`);
           if (e.amount > 0) lines.push(`${e.source === 'spikes' ? '가시에 찔려' : '전투 피해'} HP -${e.amount}`);
@@ -82,16 +84,50 @@ export function previewMove(s: BoardSnapshot, to: number): MovePreview | null {
       case 'unlock':
         lines.push('열쇠 1개 사용');
         break;
+      case 'bomb':
+        lines.push(e.cells.length ? `폭발: 주변 ${e.cells.length}칸 피해 3 (처치 ${e.killed.length})` : '폭발했지만 주변에 맞을 카드가 없음');
+        break;
+      case 'holy':
+        lines.push(e.index < 0 ? '정화할 언데드가 없음' : e.killed ? '언데드 1장 정화(처치)' : '언데드 1장에 피해 5');
+        break;
+      case 'merchant':
+        lines.push(e.ok ? '상인에게 30G 지불: HP +4, 무기 내구 +2' : '골드가 30G 미만이라 거래 불가');
+        break;
+      case 'lavaBoost':
+        lines.push('용암의 열기: 이번 전투 무기 ATK +2');
+        break;
+      case 'guard':
+        lines.push('철벽 방패가 가시 피해를 막음');
+        break;
+      case 'immune':
+        lines.push(`중독 면역 (${e.turns}턴)`);
+        break;
+      case 'lifesteal':
+        lines.push(`흡혈 HP +${e.amount}`);
+        break;
+      case 'summon':
+        lines.push('묘비에서 해골이 깨어남');
+        break;
+      case 'lavaSpread':
+        lines.push('화염룡의 숨결: 바닥 한 칸이 용암으로');
+        break;
+      case 'objective':
+        lines.push('목표 달성!');
+        break;
       default:
         break;
     }
   }
 
   if (r.outcome === 'DEAD') {
+    if (h1.hp > 0) {
+      lines.push(r.state.failReason === 'turns' ? '제한 턴이 끝나 실패합니다' : '목표를 더 이상 이룰 수 없게 됩니다');
+      return { label: '실패!', tone: 'deadly', lines };
+    }
     lines.push('이 수를 두면 쓰러집니다!');
     return { label: '사망!', tone: 'deadly', lines };
   }
-  if (r.outcome === 'VICTORY') parts.push('CLEAR!');
+  if (r.outcome === 'VICTORY') parts.push(s.objective.kind === 'clear_all' ? 'CLEAR!' : '목표 달성!');
   if (hp < 0) parts.push(`HP ${hp}`);
   else if (hp > 0) parts.push(`HP +${hp}`);
   if (shield > 0) parts.push(`방어 +${shield}`);
@@ -101,6 +137,13 @@ export function previewMove(s: BoardSnapshot, to: number): MovePreview | null {
   if (r.events.some((e) => e.kind === 'key')) parts.push('열쇠');
   if (r.events.some((e) => e.kind === 'locked')) parts.push('잠김');
   if (r.events.some((e) => e.kind === 'poisoned')) parts.push('중독');
+  const bomb = r.events.find((e) => e.kind === 'bomb');
+  if (bomb && bomb.kind === 'bomb' && bomb.cells.length) parts.push(`폭발 ${bomb.cells.length}`);
+  const holy = r.events.find((e) => e.kind === 'holy');
+  if (holy && holy.kind === 'holy' && holy.index >= 0) parts.push('정화');
+  const merch = r.events.find((e) => e.kind === 'merchant');
+  if (merch && merch.kind === 'merchant') parts.push(merch.ok ? '-30G' : '거래 불가');
+  if (r.events.some((e) => e.kind === 'guard')) parts.push('가시 막음');
   if (r.events.some((e) => e.kind === 'weaponBreak' || e.kind === 'smash') && !r.events.some((e) => e.kind === 'equip')) parts.push('무기X');
   if (!parts.length) parts.push(r.consumed.type === 'EMPTY' ? '이동' : '안전');
 

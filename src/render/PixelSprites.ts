@@ -688,6 +688,85 @@ const SPRITES: Record<string, Matrix> = {
     'K..KrK..K',
     '....K....',
   ],
+  bomb: [
+    '..........KK....',
+    '.........KYOK...',
+    '........KKOK....',
+    '.......KnK......',
+    '......KnK.......',
+    '...KKKKKKKKKK...',
+    '..KNNNNNNNNNNK..',
+    '.KNyNNNNNNNNyNK.',
+    '.KGGGGGGGGGGGGK.',
+    '.KNNNRRRRRRNNNK.',
+    '.KNNRWRRRRRRNNK.',
+    '.KNNRRRRRRRRNNK.',
+    '.KGGGGGGGGGGGGK.',
+    '.KNyNNNNNNNNyNK.',
+    '..KNNNNNNNNNNK..',
+    '...KKKKKKKKKK...',
+  ],
+  iron_shield: [
+    '................',
+    '..KKKKKKKKKKKK..',
+    '..KwWWWWWWWWgK..',
+    '..KwWgggggggGK..',
+    '..KwgGGGGGGgGK..',
+    '..KwgGYYYYGgGK..',
+    '..KwgGYUUYGgGK..',
+    '..KwgGYUUYGgGK..',
+    '..KwgGYYYYGgGK..',
+    '..KwgGGGGGGgGK..',
+    '...KwgGGGGgGK...',
+    '...KwggggggGK...',
+    '....KwggggGK....',
+    '.....KwgggK.....',
+    '......KKKK......',
+    '................',
+  ],
+  tomb: [
+    '...KKKKKK...',
+    '..KwwwwwgK..',
+    '.KwwgggwwgK.',
+    '.KwwgKKgwgK.',
+    '.KwgKKKKggK.',
+    '.KwwgKKgwgK.',
+    '.KwwgKKgwgK.',
+    '.KwwwwwwwgK.',
+    '.KwgwwwgwgK.',
+    'KKKKKKKKKKKK',
+    'KzZzZZzZZzZK',
+    'KKKKKKKKKKKK',
+  ],
+  flame_px: [
+    '...K....',
+    '..KYK...',
+    '..KYOK..',
+    '.KYORK..',
+    '.KYOROK.',
+    'KYUYORK.',
+    'KYUUYOK.',
+    '.KYUYK..',
+    '..KKK...',
+  ],
+  crack_px: [
+    'KK....K.',
+    '.KK..K..',
+    '..KKK...',
+    '..K.KK..',
+    '.K...KK.',
+    'K.....K.',
+  ],
+  elite_star: [
+    '...KK...',
+    '..KYYK..',
+    'KKKYYKKK',
+    'KYYUYYYK',
+    '.KYYYYK.',
+    '.KYKKYK.',
+    'KYK..KYK',
+    'KK....KK',
+  ],
   drop: [
     '...K...',
     '..KZK..',
@@ -768,6 +847,14 @@ SPRITES.mod_greed_curse = SPRITES.gem;
 SPRITES.claw_grey = recolor('claw', { R: 'g', r: 'G', W: 'w' });
 SPRITES.claw_steel = recolor('claw', { R: 'g', r: 'G', W: 'W' });
 SPRITES.locked_chest = recolor('chest', { y: 'G', Y: 'w', N: 'n', n: 'D' });
+// v2.0 신규 카드 임시 도트 (제미나이 PNG가 들어오면 자동으로 교체됨)
+SPRITES.vamp_dagger = recolor('dagger', { W: 'P', w: 'R', y: 'r', Y: 'R', N: 'r' });
+SPRITES.silver_sword = recolor('sword', { W: 'W', w: 'C', y: 'w', Y: 'B', N: 'G' });
+SPRITES.cursed_sword = recolor('sword', { W: 'M', w: 'V', y: 'v', Y: 'Z', N: 'v' });
+SPRITES.antidote = recolor('potion_red', { R: 'E', r: 'e', P: 'L' });
+SPRITES.holy_water = recolor('potion_red', { R: 'C', r: 'B', P: 'W', N: 'Y', n: 'y' });
+SPRITES.merchant = recolor('chest', { N: 'T', n: 'N', y: 'Y', Y: 'U' });
+SPRITES.dragon = recolor('orc', { e: 'r', E: 'R', G: 'r', g: 'O', w: 'Y', R: 'Y', r: 'O' });
 SPRITES.hero_rogue = recolor('hero', { R: 'e', r: 'z', w: 'G', g: 'D', b: 'n', B: 'N', Y: 'g', y: 'G' });
 SPRITES.hero_cleric = recolor('hero', { R: 'Y', r: 'y', b: 'w', B: 'W', Y: 'B', y: 'b' });
 

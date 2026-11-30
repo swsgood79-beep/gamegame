@@ -14,7 +14,7 @@ import { drawCardBack, drawCardFace } from './CardArt';
 import { bevel, clamp01, cutRect, darkInset, easeOutBack, fmtNum, H, OUTLINE, parchmentPanel, text, W, woodPanel, wrapText } from './Draw';
 import { CARD_H, CARD_W } from './CardArt';
 import { previewMove, TONE_COLORS } from '../engine/Preview';
-import { effectiveValue, isAdjacent } from '../engine/Rules';
+import { effectiveValue, isLegalMove } from '../engine/Rules';
 import { TYPE_COLOR, TYPE_LABEL } from '../data/cards';
 import type { BoardSnapshot, Card } from '../data/types';
 import { drawPngFill, drawSilhouetteCentered, drawSprite, drawSpriteCentered, getPng } from './PixelSprites';
@@ -581,7 +581,7 @@ export class UIManager implements MonetizationPresenter {
     const cls = classById(save.heroClass);
     drawSmall(() => drawCardFace(c, makeCard('goblin', 'm1'), 0, 0), 64, 222);
     drawSmall(() => drawCardFace(c, makeCard('red_potion', 'm2'), 0, 0), 376, 222);
-    drawSmall(() => drawCardFace(c, HERO_CARD, 0, 0, { heroSprite: cls.sprite, hero: { hp: 10, maxHp: 10, weaponAtk: 0, weaponDur: 0, weaponName: '', weaponSprite: '', shield: 0, keys: 0, poison: 0 } }), 220, 210 + bob);
+    drawSmall(() => drawCardFace(c, HERO_CARD, 0, 0, { heroSprite: cls.sprite, hero: { hp: 10, maxHp: 10, weaponAtk: 0, weaponDur: 0, weaponName: '', weaponSprite: '', shield: 0, keys: 0, poison: 0, weaponId: '', immune: 0, spikeGuard: false } }), 220, 210 + bob);
 
     // 연속 출석 & 은행 골드
     drawSprite(c, 'trophy', 40, 352, 3);
@@ -652,7 +652,7 @@ export class UIManager implements MonetizationPresenter {
     // 밟으면?
     y += 8;
     if (idx >= 0 && card.type !== 'HERO') {
-      if (isAdjacent(state.heroIndex, idx)) {
+      if (isLegalMove(state, idx)) {
         const pv = previewMove(state, idx);
         if (pv) {
           const tc = TONE_COLORS[pv.tone];

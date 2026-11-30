@@ -1,5 +1,5 @@
 import type { BoardSnapshot } from '../data/types';
-import { ADJ, applyMove, monstersOnBoard, remainingDeck } from './Rules';
+import { applyMove, legalMoves, monstersOnBoard, remainingDeck } from './Rules';
 
 /**
  * 경량 BFS 솔버.
@@ -19,9 +19,10 @@ interface Node {
 /** 탐색 상태 해시: (heroIdx, hp, shield, weaponAtk, weaponDur, deckCursor, greed, boardSignature) */
 export function stateKey(s: BoardSnapshot): string {
   let sig = '';
-  for (const c of s.board) sig += c.uid + (c.active ? '+' : '') + ',';
+  for (const c of s.board) sig += c.uid + (c.active ? '+' : '') + c.value + ',';
   const h = s.hero;
-  return `${s.heroIndex}|${h.hp}|${h.shield}|${h.weaponAtk}|${h.weaponDur}|${h.keys}|${h.poison}|${s.deckPos}|${s.greedStacks}|${sig}`;
+  const p = s.progress;
+  return `${s.heroIndex}|${h.hp}|${h.shield}|${h.weaponId}${h.weaponAtk}|${h.weaponDur}|${h.keys}|${h.poison}|${h.immune}|${h.spikeGuard ? 1 : 0}|${s.deckPos}|${s.greedStacks}|${s.blocked}|${s.fixedOn ? 1 : 0}|${p.chests}${p.elites}${p.boss ? 1 : 0}|${s.terrain.join('')}|${sig}`;
 }
 
 /** 휴리스틱 평가: 체력·방어막·남은 무기 가치 우선, 덱 소진 후에는 남은 몬스터 처치를 유도 */
@@ -30,7 +31,19 @@ export function evaluate(s: BoardSnapshot): number {
   let v = h.hp * 12 + h.shield * 9 - h.poison * 7 + h.keys * 3;
   if (h.weaponDur > 0) v += Math.min(h.weaponAtk, 6) * Math.min(h.weaponDur, 3) * 2.5;
   v += s.gold * 0.02 + s.monstersSlain * 1.5 - s.greedStacks * 6;
-  if (remainingDeck(s) <= 0) v -= monstersOnBoard(s) * 25;
+  if (h.spikeGuard) v += 4;
+  if (h.weaponId === 'cursed_sword' && h.weaponDur > 0) v -= 6;
+  // v2.0 승리 목표 진척도
+  const o = s.objective;
+  if (o.kind === 'clear_all') {
+    if (remainingDeck(s) <= 0) v -= monstersOnBoard(s) * 25;
+  } else if (o.kind === 'loot_chests') {
+    v += s.progress.chests * 40 + h.keys * 6;
+  } else if (o.kind === 'hunt_elite') {
+    v += s.progress.elites * 45;
+  } else if (o.kind === 'defeat_boss') {
+    v += s.progress.boss ? 200 : 0;
+  }
   return v;
 }
 
@@ -51,7 +64,7 @@ export function solve(start: BoardSnapshot, width: number, maxNodes: number, max
     const next = new Map<string, Node>();
     let win: Node | null = null;
     for (const node of frontier) {
-      for (const to of ADJ[node.s.heroIndex]) {
+      for (const to of legalMoves(node.s)) {
         const r = applyMove(node.s, to);
         if (!r) continue;
         nodes++;
@@ -85,7 +98,7 @@ export function canSurvive(start: BoardSnapshot, depth = 12): boolean {
   for (let d = 0; d < depth; d++) {
     const next = new Map<string, BoardSnapshot>();
     for (const s of frontier) {
-      for (const to of ADJ[s.heroIndex]) {
+      for (const to of legalMoves(s)) {
         const r = applyMove(s, to);
         if (!r) continue;
         nodes++;
@@ -118,7 +131,7 @@ export function findBestFirstMove(s: BoardSnapshot): number {
   // 모든 수가 즉사라면 그나마 덜 아픈 수
   let best = -1;
   let bestHp = -Infinity;
-  for (const to of ADJ[s.heroIndex]) {
+  for (const to of legalMoves(s)) {
     const m = applyMove(s, to);
     if (m && m.state.hero.hp > bestHp) {
       bestHp = m.state.hero.hp;

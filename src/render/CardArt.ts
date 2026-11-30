@@ -86,6 +86,13 @@ export function drawCardFace(ctx: CanvasRenderingContext2D, card: Card, x: numbe
     drawSpriteSized(ctx, sprite, cx, ay + 110 - 47, 94);
   } else drawSpriteCentered(ctx, sprite, cx, ay + 50, sScale);
   if (card.locked && !hasPng(sprite)) drawSpriteCentered(ctx, 'lock', cx, ay + 64, 3);
+  if (card.elite) {
+    // 정예: 금색 별 + 금빛 테두리
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(ax + 1, ay + 1, aw - 2, ah - 2);
+    drawSpriteCentered(ctx, 'elite_star', ax + 16, ay + 16, 3);
+  }
   if (card.pattern === 'POISON') {
     drawSpriteCentered(ctx, 'drop', ax + aw - 14, ay + 16, 3);
   } else if (card.pattern === 'BREAK') {
@@ -165,6 +172,15 @@ export function drawCardFace(ctx: CanvasRenderingContext2D, card: Card, x: numbe
       break;
     case 'ARMOR':
       badge(ctx, 'shield', `+${card.value}`, bx, by);
+      break;
+    case 'BOMB':
+      badge(ctx, 'claw', String(card.value), bx, by);
+      break;
+    case 'HOLY':
+      badge(ctx, 'claw_steel', String(card.value), bx, by);
+      break;
+    case 'MERCHANT':
+      badge(ctx, 'coin', `-${card.value}`, bx, by);
       break;
     case 'KEY':
       drawSpriteCentered(ctx, 'key_small', bx, by, 5);

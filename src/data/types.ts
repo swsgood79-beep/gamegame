@@ -1,4 +1,23 @@
-export type CardType = 'HERO' | 'MONSTER' | 'BOSS' | 'MIMIC' | 'WEAPON' | 'POTION' | 'ARMOR' | 'KEY' | 'SPIKES' | 'TREASURE' | 'EMPTY';
+export type CardType =
+  | 'HERO' | 'MONSTER' | 'BOSS' | 'MIMIC' | 'WEAPON' | 'POTION' | 'ARMOR' | 'KEY' | 'SPIKES' | 'TREASURE'
+  | 'BOMB' | 'HOLY' | 'MERCHANT' | 'EMPTY';
+
+/** v2.0 보드 지형 (row-major 9칸). pillar/pit 은 이동 불가·보충 없음 */
+export type TerrainType = 'normal' | 'pillar' | 'pit' | 'fixed_spike' | 'tombstone' | 'crumble' | 'lava';
+
+/** v2.0 승리 목표 */
+export type Objective =
+  | { kind: 'clear_all' }
+  | { kind: 'loot_chests'; target: number; chestId: 'locked_chest' | 'gold_chest' }
+  | { kind: 'survive_turns'; targetTurns: number }
+  | { kind: 'hunt_elite'; target: number; maxTurns: number }
+  | { kind: 'defeat_boss'; bossId: string };
+
+export interface ObjectiveProgress {
+  chests: number;
+  elites: number;
+  boss: boolean;
+}
 
 /** 몬스터/보스 특수 패턴: POISON = 피격 시 중독, BREAK = 전투 후 무기 파괴 */
 export type CardPattern = 'NONE' | 'POISON' | 'BREAK';
@@ -25,6 +44,8 @@ export interface Card {
   pattern?: CardPattern;
   reward?: number; // MIMIC 처치 골드
   locked?: boolean; // 잠긴 상자 (열쇠 필요)
+  elite?: boolean; // 정예 몬스터 (현상금 사냥 대상)
+  undead?: boolean; // 언데드 (은검 특효, 성수 대상)
 }
 
 export interface HeroStats {
@@ -37,6 +58,9 @@ export interface HeroStats {
   shield: number;
   keys: number;
   poison: number; // 남은 중독 턴
+  weaponId: string; // 장착 무기 카드 id (흡혈·은검·저주받은 검 효과 판정)
+  immune: number; // 중독 면역 남은 턴 (해독 엘릭서)
+  spikeGuard: boolean; // 다음 가시 피해 1회 무효 (철벽 방패)
 }
 
 /** 스테이지 모드 전용 영구 보너스 (직업 + 대장간). 데일리는 항상 0 */
@@ -57,6 +81,12 @@ export interface BoardSnapshot {
   greedStacks: number;
   modifier: ModifierId;
   bonus: RunBonus;
+  terrain: TerrainType[]; // length 9
+  blocked: number; // 붕괴 바닥: 이번 턴에 돌아갈 수 없는 칸 (-1 = 없음)
+  fixedOn: boolean; // 고정 가시 지형의 현재 ON/OFF
+  objective: Objective;
+  progress: ObjectiveProgress;
+  failReason?: 'turns' | 'stuck';
 }
 
 export type GamePhase = 'PLAYER_TURN' | 'ANIMATING' | 'GAME_OVER' | 'VICTORY';
@@ -89,7 +119,17 @@ export interface SaveData {
 
 /** 한 턴 정산 중 발생한 이벤트 — 렌더러가 연출(트윈/파티클/사운드)에 사용 */
 export type GameEvent =
-  | { kind: 'damage'; amount: number; source: 'monster' | 'boss' | 'spikes' | 'poison' | 'venom'; absorbed: number }
+  | { kind: 'damage'; amount: number; source: 'monster' | 'boss' | 'spikes' | 'poison' | 'venom' | 'lava' | 'curse'; absorbed: number }
+  | { kind: 'bomb'; cells: number[]; killed: number[] }
+  | { kind: 'holy'; index: number; killed: boolean }
+  | { kind: 'merchant'; ok: boolean }
+  | { kind: 'lavaBoost' }
+  | { kind: 'guard' }
+  | { kind: 'immune'; turns: number }
+  | { kind: 'lifesteal'; amount: number }
+  | { kind: 'summon'; index: number }
+  | { kind: 'lavaSpread'; index: number }
+  | { kind: 'objective' }
   | { kind: 'poisoned'; turns: number }
   | { kind: 'cure' }
   | { kind: 'key'; keys: number }
