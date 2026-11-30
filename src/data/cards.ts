@@ -27,10 +27,10 @@ export const CARD_DEFS: Record<string, CardDef> = {
   tomb_skeleton: { id: 'tomb_skeleton', type: 'MONSTER', name: '소환된 해골', value: 3, spriteKey: 'skeleton', undead: true, desc: '저주받은 묘비가 3턴마다 불러내는 해골. 언데드.' },
 
   // ── v2.0 정예 몬스터 (현상금 사냥 대상)
-  elite_goblin: { id: 'elite_goblin', type: 'MONSTER', name: '정예 고블린', value: 6, spriteKey: 'goblin', elite: true, desc: '현상금이 걸린 고블린 두목.' },
-  skeleton_knight: { id: 'skeleton_knight', type: 'MONSTER', name: '해골 기사', value: 7, spriteKey: 'skeleton', elite: true, undead: true, desc: '정예 언데드 기사. 은검·성수에 약하다.' },
-  elite_mimic: { id: 'elite_mimic', type: 'MIMIC', name: '정예 미믹', value: 6, reward: 40, spriteKey: 'mimic', elite: true, desc: '더 사나운 미믹. 처치하면 40G.' },
-  guardian: { id: 'guardian', type: 'MONSTER', name: '용암 수호자', value: 8, spriteKey: 'golem', elite: true, desc: '용암 성채를 지키는 정예 골렘.' },
+  elite_goblin: { id: 'elite_goblin', type: 'MONSTER', name: '정예 고블린', value: 6, spriteKey: 'elite_goblin', elite: true, desc: '현상금이 걸린 고블린 두목.' },
+  skeleton_knight: { id: 'skeleton_knight', type: 'MONSTER', name: '해골 기사', value: 7, spriteKey: 'skeleton_knight', elite: true, undead: true, desc: '정예 언데드 기사. 은검·성수에 약하다.' },
+  elite_mimic: { id: 'elite_mimic', type: 'MIMIC', name: '정예 미믹', value: 6, reward: 40, spriteKey: 'elite_mimic', elite: true, desc: '더 사나운 미믹. 처치하면 40G.' },
+  guardian: { id: 'guardian', type: 'MONSTER', name: '용암 수호자', value: 8, spriteKey: 'guardian', elite: true, desc: '용암 성채를 지키는 정예 골렘.' },
 
   mimic: { id: 'mimic', type: 'MIMIC', name: '미믹', value: 4, reward: 30, spriteKey: 'mimic', desc: '보물상자로 위장한 함정 몬스터. 처치하면 30G.' },
 

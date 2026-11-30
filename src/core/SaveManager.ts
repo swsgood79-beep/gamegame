@@ -1,4 +1,5 @@
 import { ACHIEVEMENTS, FORGE, HERO_CLASSES, classById, type AchievementDef } from '../data/meta';
+import { BASE_BAG_CARDS, CHAPTER_STAR_REWARDS, STAGES, defaultPresets, stageById, starsFor } from '../data/campaign';
 import { BESTIARY_ORDER, HERO_MAX_HP, isHostile } from '../data/cards';
 import type { Card, RunBonus, SaveData } from '../data/types';
 import type { StartOptions } from '../engine/Rules';
@@ -25,6 +26,7 @@ function defaults(): SaveData {
     achievements: [],
     bestiary: {},
     stats: { kills: 0, bossKills: 0, mimicKills: 0, clears: 0, runs: 0 },
+    campaign: { stars: {}, unlockedCards: BASE_BAG_CARDS.slice(), presets: defaultPresets(), activePreset: 0, claimed: [], abyssBest: { floor: 0, score: 0 } },
     perks: { noAdsUnlimitedUndo: false, retroSkinBundle: false, archivePass: false },
   };
 }
@@ -39,7 +41,7 @@ export class SaveManager {
       const raw = localStorage.getItem(KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<SaveData>;
-        this.data = { ...defaults(), ...parsed, perks: { ...defaults().perks, ...(parsed.perks ?? {}) }, stats: { ...defaults().stats, ...(parsed.stats ?? {}) } };
+        this.data = { ...defaults(), ...parsed, perks: { ...defaults().perks, ...(parsed.perks ?? {}) }, stats: { ...defaults().stats, ...(parsed.stats ?? {}) }, campaign: { ...defaults().campaign, ...(parsed.campaign ?? {}) } };
       }
     } catch {
       /* 저장소 접근 불가(사생활 보호 모드 등) — 기본값으로 진행 */
@@ -97,7 +99,7 @@ export class SaveManager {
 
 export interface RunSummary {
   win: boolean;
-  mode: 'DAILY' | 'STAGE';
+  mode: 'DAILY' | 'STAGE' | 'ABYSS';
   gold: number;
   hp: number;
   maxHp: number;
@@ -197,6 +199,77 @@ export class MetaProgress {
     this.d.heroClass = id;
     this.sm.save();
     return 'selected';
+  }
+
+  // ───────── v2.0 캠페인 ─────────
+
+  get camp(): SaveData['campaign'] {
+    return this.d.campaign;
+  }
+
+  stageCleared(id: string): boolean {
+    return (this.camp.stars[id] ?? 0) > 0;
+  }
+
+  /** 앞 스테이지를 깨야 열린다 */
+  stageUnlocked(id: string): boolean {
+    const i = STAGES.findIndex((s) => s.id === id);
+    return i <= 0 || this.stageCleared(STAGES[i - 1].id);
+  }
+
+  chapterUnlocked(ch: number): boolean {
+    return ch === 1 || this.stageCleared(`${ch - 1}-5`);
+  }
+
+  chapterStars(ch: number): number {
+    return STAGES.filter((s) => s.chapter === ch).reduce((a, s) => a + (this.camp.stars[s.id] ?? 0), 0);
+  }
+
+  clearedCount(): number {
+    return STAGES.filter((s) => this.stageCleared(s.id)).length;
+  }
+
+  abyssUnlocked(): boolean {
+    return this.stageCleared('4-5');
+  }
+
+  /** 스테이지 클리어 기록 → { 별, 새로 해금된 카드, 받은 챕터 보상 골드 } */
+  recordStageClear(id: string, hp: number, undoCount: number): { stars: number; best: boolean; unlocked: string[]; rewardGold: number } {
+    const stars = starsFor(hp, undoCount);
+    const prev = this.camp.stars[id] ?? 0;
+    const first = prev === 0;
+    this.camp.stars[id] = Math.max(prev, stars);
+    const unlocked: string[] = [];
+    const st = stageById(id);
+    if (first && st?.unlockReward) {
+      for (const c of st.unlockReward) if (!this.camp.unlockedCards.includes(c)) {
+        this.camp.unlockedCards.push(c);
+        unlocked.push(c);
+      }
+    }
+    let rewardGold = 0;
+    if (st) {
+      const total = this.chapterStars(st.chapter);
+      for (const r of CHAPTER_STAR_REWARDS) {
+        const key = `${st.chapter}:${r.stars}`;
+        if (total >= r.stars && !this.camp.claimed.includes(key)) {
+          this.camp.claimed.push(key);
+          this.d.totalGold += r.gold;
+          rewardGold += r.gold;
+        }
+      }
+    }
+    this.d.highestStage = Math.max(this.d.highestStage, this.clearedCount() + 1);
+    this.sm.save();
+    return { stars, best: stars > prev, unlocked, rewardGold };
+  }
+
+  recordAbyss(floor: number, score: number): boolean {
+    const b = this.camp.abyssBest;
+    const best = floor > b.floor || (floor === b.floor && score > b.score);
+    if (best) this.camp.abyssBest = { floor, score };
+    this.sm.save();
+    return best;
   }
 
   /** 스테이지 모드 시작 옵션: 직업 + 대장간 강화 */

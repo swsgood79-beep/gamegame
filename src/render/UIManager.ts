@@ -16,8 +16,14 @@ import { CARD_H, CARD_W } from './CardArt';
 import { previewMove, TONE_COLORS } from '../engine/Preview';
 import { effectiveValue, isLegalMove } from '../engine/Rules';
 import { TYPE_COLOR, TYPE_LABEL } from '../data/cards';
-import type { BoardSnapshot, Card } from '../data/types';
-import { drawPngFill, drawSilhouetteCentered, drawSprite, drawSpriteCentered, getPng } from './PixelSprites';
+import type { BoardSnapshot, Card, TerrainType } from '../data/types';
+import {
+  BAG_CARDS, BAG_MAX_COPIES, BAG_SIZE, BAG_SLOT_NAME, CHAPTER_STAR_REWARDS, CHAPTERS, STAGES, bagCards, countIn, defaultPresets,
+  presetProblem, slotAccepts, stageById, type BagSlot,
+} from '../data/campaign';
+import { objectiveIcon, objectiveProgress, objectiveText, TERRAIN_COLOR, TERRAIN_NAME } from '../engine/ObjectiveText';
+import { heroStartIndex } from '../engine/Rules';
+import { drawPngFill, drawSilhouetteCentered, drawSprite, drawSpriteCentered, drawSpriteSized, getPng } from './PixelSprites';
 import { HERO_CARD } from '../engine/Rules';
 import { makeCard } from '../data/cards';
 
@@ -34,6 +40,9 @@ export interface UIActions {
   share(): void;
   equipSkin(id: string): void;
   purchase(sku: IAPProduct): void;
+  startCampaign(stageId: string): void;
+  startAbyss(): void;
+  abyssPick(choice: number): void;
 }
 
 export interface UIContext {
@@ -50,6 +59,9 @@ export interface UIContext {
   lastScoreWasBest: boolean;
   lastBanked: number;
   meta: MetaProgress;
+  stageId: string;
+  abyssFloor: number;
+  lastClear: { stars: number; unlocked: string[]; rewardGold: number; best: boolean } | null;
   actions: UIActions;
 }
 
@@ -63,7 +75,11 @@ type Modal =
   | { kind: 'result'; t: number; win: boolean }
   | { kind: 'forge'; t: number; tab: 'upgrade' | 'hero' }
   | { kind: 'codex'; t: number; tab: 'cards' | 'ach' }
-  | { kind: 'cardinfo'; t: number; card: Card; state: BoardSnapshot; idx: number; heroSprite: string };
+  | { kind: 'cardinfo'; t: number; card: Card; state: BoardSnapshot; idx: number; heroSprite: string }
+  | { kind: 'campaign'; t: number; chapter: number }
+  | { kind: 'briefing'; t: number; stageId: string }
+  | { kind: 'deck'; t: number; slot: BagSlot; focus: string }
+  | { kind: 'abyssReward'; t: number; floor: number };
 
 interface Hit {
   id: string;
@@ -360,6 +376,18 @@ export class UIManager implements MonetizationPresenter {
         case 'cardinfo':
           this.drawCardInfo(c, m);
           break;
+        case 'campaign':
+          this.drawCampaign(c, m);
+          break;
+        case 'briefing':
+          this.drawBriefing(c, m);
+          break;
+        case 'deck':
+          this.drawDeck(c, m);
+          break;
+        case 'abyssReward':
+          this.drawAbyssReward(c, m);
+          break;
       }
       c.restore();
     }
@@ -433,6 +461,11 @@ export class UIManager implements MonetizationPresenter {
     if (this.ctx.mode === 'DAILY') {
       text(c, 'DAILY', 86, 26, { size: 15, align: 'center', color: '#fde68a', font: 'en' });
       text(c, formatYMD(this.ctx.dateYMD, '.'), 86, 45, { size: 10, align: 'center', color: '#d6b48a', font: 'en' });
+    } else if (this.ctx.mode === 'ABYSS') {
+      text(c, 'ABYSS', 86, 26, { size: 15, align: 'center', color: '#fca5a5', font: 'en' });
+      text(c, `${this.ctx.abyssFloor}층`, 86, 46, { size: 12, align: 'center', color: '#fde68a', font: 'koBold' });
+    } else if (this.ctx.stageId) {
+      text(c, `STAGE ${this.ctx.stageId}`, 86, 35, { size: 15, align: 'center', color: '#ffffff', font: 'en', maxWidth: 140 });
     } else {
       text(c, `STAGE ${this.ctx.stage}`, 86, 35, { size: 15, align: 'center', color: '#ffffff', font: 'en', maxWidth: 140 });
     }
@@ -513,8 +546,14 @@ export class UIManager implements MonetizationPresenter {
     cutRect(c, x + 3, y + 3, w - 6, h - 6, '#3b2214', 4);
     c.fillStyle = '#fde047';
     c.fillRect(x + 8, y + 5, w - 16, 2);
-    drawSpriteCentered(c, mod.icon, x + 24, y + h / 2, 2);
-    text(c, mod.name, x + 44, y + h / 2 + 1, { size: 14, color: mod.color, font: 'koBold' });
+    const prog = objectiveProgress(s);
+    if (prog) {
+      drawSpriteSized(c, objectiveIcon(s.objective), x + 24, y + h / 2, 26);
+      text(c, prog, x + 44, y + h / 2 + 1, { size: 14, color: '#fde68a', font: 'koBold', maxWidth: 200 });
+    } else {
+      drawSpriteCentered(c, mod.icon, x + 24, y + h / 2, 2);
+      text(c, mod.name, x + 44, y + h / 2 + 1, { size: 14, color: mod.color, font: 'koBold' });
+    }
     if (s.modifier === 'GREED_CURSE' && s.greedStacks > 0) {
       text(c, `+${s.greedStacks}`, x + 150, y + h / 2 + 1, { size: 12, color: '#fdba74', font: 'en' });
     }
@@ -524,7 +563,7 @@ export class UIManager implements MonetizationPresenter {
     }
     const wpn = s.hero.weaponDur > 0 ? `${s.hero.weaponName} ATK ${s.hero.weaponAtk} · 내구 ${s.hero.weaponDur}` : '맨손 · 무기 없음';
     text(c, wpn, x + w - 12, y + h / 2 + 1, { size: 13, color: s.hero.weaponDur > 0 ? '#fff7e6' : '#a8a29e', align: 'right', font: 'ko', maxWidth: 240 });
-    this.region('banner', x, y, w, h, () => this.toast(`${mod.name}: ${mod.desc}`));
+    this.region('banner', x, y, w, h, () => this.toast(prog ? `${objectiveText(s.objective)}${s.modifier !== 'NONE' ? ` · ${mod.name}` : ''}` : `${mod.name}: ${mod.desc}`));
   }
 
   private drawConsole(c: CanvasRenderingContext2D): void {
@@ -594,7 +633,9 @@ export class UIManager implements MonetizationPresenter {
     const mod = modifierForDay(fromYMD(today).getDay());
     const done = this.ctx.save.isCompleted(today);
     this.btn(c, 'm-daily', 40, 408, 460, 78, { label: 'DAILY CHALLENGE', sub: `${formatYMD(today, '.')} · ${mod.name}${done ? ' · 클리어!' : ''}`, color: 'green', size: 18 }, () => this.openDaily());
-    this.btn(c, 'm-stage', 40, 494, 460, 78, { label: 'STAGE MODE', sub: `STAGE ${save.highestStage} · ${cls.name}`, color: 'blue', size: 18 }, () => this.ctx.actions.startStage(save.highestStage));
+    const cleared = this.ctx.meta.clearedCount();
+    const nextSt = STAGES.find((x) => !this.ctx.meta.stageCleared(x.id)) ?? STAGES[STAGES.length - 1];
+    this.btn(c, 'm-stage', 40, 494, 460, 78, { label: 'CAMPAIGN', sub: `${nextSt.id} ${nextSt.name} · ${cls.name} · 클리어 ${cleared}/20`, color: 'blue', size: 18 }, () => this.openCampaign());
     this.btn(c, 'm-forge', 40, 580, 225, 66, { label: '대장간', icon: 'anvil', iconScale: 2, color: 'red', size: 14 }, () => this.openForge());
     this.btn(c, 'm-codex', 275, 580, 225, 66, { label: '도감·업적', icon: 'book', iconScale: 2, color: 'teal', size: 14 }, () => this.openCodex());
     this.btn(c, 'm-skins', 40, 654, 225, 60, { label: 'SKINS', color: 'purple', size: 15 }, () => this.openSkins());
@@ -692,6 +733,299 @@ export class UIManager implements MonetizationPresenter {
       default:
         return [];
     }
+  }
+
+  // ───────────────────────── v2.0 캠페인 ─────────────────────────
+
+  openCampaign(chapter?: number): void {
+    const meta = this.ctx.meta;
+    let ch = chapter ?? 1;
+    if (chapter === undefined) for (let k = 4; k >= 1; k--) if (meta.chapterUnlocked(k)) { ch = k; break; }
+    this.open({ kind: 'campaign', t: 0, chapter: ch });
+  }
+
+  openBriefing(stageId: string): void {
+    this.modals = this.modals.filter((m) => m.kind !== 'briefing');
+    this.open({ kind: 'briefing', t: 0, stageId });
+  }
+
+  openDeck(): void {
+    this.open({ kind: 'deck', t: 0, slot: 'weapons', focus: '' });
+  }
+
+  openAbyssReward(floor: number): void {
+    this.modals = this.modals.filter((m) => m.kind !== 'result');
+    this.open({ kind: 'abyssReward', t: 0, floor });
+  }
+
+  private starRow(c: CanvasRenderingContext2D, n: number, x: number, y: number, scale: number): void {
+    for (let i = 0; i < 3; i++) drawSprite(c, i < n ? 'star' : 'star_off', x + i * (10 * scale + 2), y, scale);
+  }
+
+  private drawCampaign(c: CanvasRenderingContext2D, m: Extract<Modal, { kind: 'campaign' }>): void {
+    const meta = this.ctx.meta;
+    const camp = this.ctx.save.data.campaign;
+    woodPanel(c, 16, 30, 508, 900, '#2e1b0f');
+    text(c, 'CAMPAIGN', W / 2, 72, { size: 24, color: '#facc15', align: 'center', font: 'en', outlineW: 3 });
+    text(c, '4챕터 · 20스테이지', W / 2, 102, { size: 13, color: '#d6b48a', align: 'center', font: 'ko' });
+    CHAPTERS.forEach((ch, i) => {
+      const unlocked = meta.chapterUnlocked(ch.id);
+      this.btn(c, `ch-${ch.id}`, 32 + i * 120, 124, 112, 52, { label: unlocked ? `${ch.id}장` : '잠김', sub: `★${meta.chapterStars(ch.id)}`, color: m.chapter === ch.id ? 'gold' : unlocked ? 'wood' : 'grey', enabled: unlocked, size: 14 }, () => (m.chapter = ch.id));
+    });
+    const chd = CHAPTERS[m.chapter - 1];
+    text(c, chd.name, W / 2, 204, { size: 20, color: chd.color, align: 'center', font: 'koBold', outlineW: 3 });
+    text(c, chd.nameEn, W / 2, 226, { size: 9, color: '#a8a29e', align: 'center', font: 'en' });
+
+    const stages = STAGES.filter((s) => s.chapter === m.chapter);
+    const pos = stages.map((_, i) => ({ x: i % 2 ? 300 : 40, y: 248 + i * 84 }));
+    c.strokeStyle = '#b45309';
+    c.lineWidth = 4;
+    c.setLineDash([8, 8]);
+    c.beginPath();
+    pos.forEach((p, i) => (i ? c.lineTo(p.x + 100, p.y + 34) : c.moveTo(p.x + 100, p.y + 34)));
+    c.stroke();
+    c.setLineDash([]);
+    stages.forEach((st, i) => {
+      const p = pos[i];
+      const open = meta.stageUnlocked(st.id);
+      const stars = camp.stars[st.id] ?? 0;
+      const boss = st.objective.kind === 'defeat_boss';
+      this.btn(c, `st-${st.id}`, p.x, p.y, 200, 72, { label: '', color: !open ? 'grey' : boss ? 'red' : stars ? 'green' : 'blue', enabled: open }, () => this.openBriefing(st.id));
+      text(c, st.id, p.x + 14, p.y + 20, { size: 13, font: 'en', color: '#ffffff' });
+      text(c, st.name, p.x + 14, p.y + 44, { size: 13, font: 'koBold', color: '#fff7e6', maxWidth: 120 });
+      if (open) {
+        drawSpriteSized(c, objectiveIcon(st.objective), p.x + 168, p.y + 26, 30);
+        this.starRow(c, stars, p.x + 128, p.y + 46, 2);
+      } else drawSprite(c, 'lock', p.x + 160, p.y + 16, 3);
+    });
+
+    // 챕터 별 게이지
+    const total = meta.chapterStars(m.chapter);
+    darkInset(c, 36, 680, 468, 64, '#3b2214', '#2a1810');
+    text(c, `챕터 별 ${total}/15`, 52, 698, { size: 12, font: 'koBold', color: '#fde68a' });
+    const gx = 52;
+    const gw = 436;
+    cutRect(c, gx, 712, gw, 16, OUTLINE, 3);
+    c.fillStyle = '#facc15';
+    c.fillRect(gx + 2, 714, Math.round((gw - 4) * Math.min(1, total / 15)), 12);
+    for (const r of CHAPTER_STAR_REWARDS) {
+      const x = gx + (gw * r.stars) / 15;
+      const got = camp.claimed.includes(`${m.chapter}:${r.stars}`);
+      drawSprite(c, 'coin', x - 22, 694, 2);
+      text(c, `${r.gold}`, x - 4, 702, { size: 8, font: 'en', align: 'right', color: got ? '#86efac' : '#fde68a' });
+    }
+
+    const abyss = meta.abyssUnlocked();
+    this.btn(c, 'camp-deck', 36, 760, 228, 62, { label: '가방 덱 편성', color: 'purple', size: 14 }, () => this.openDeck());
+    this.btn(c, 'camp-abyss', 276, 760, 228, 62, { label: abyss ? '무한 심연' : '심연 (4-5 후)', sub: abyss ? `최고 ${camp.abyssBest.floor}층` : undefined, color: abyss ? 'red' : 'grey', enabled: abyss, size: 14 }, () => this.ctx.actions.startAbyss());
+    this.btn(c, 'camp-close', 170, 840, 200, 56, { label: 'CLOSE', color: 'wood' }, () => this.closeModal(m));
+  }
+
+  private miniMap(c: CanvasRenderingContext2D, terrain: TerrainType[], x: number, y: number, cell: number): void {
+    cutRect(c, x - 4, y - 4, cell * 3 + 12, cell * 3 + 12, OUTLINE, 4);
+    for (let i = 0; i < 9; i++) {
+      const cx = x + (i % 3) * (cell + 2);
+      const cy = y + Math.floor(i / 3) * (cell + 2);
+      cutRect(c, cx, cy, cell, cell, TERRAIN_COLOR[terrain[i]], 3);
+      const t = terrain[i];
+      if (t === 'pillar') {
+        c.fillStyle = '#44403c';
+        for (let k = 1; k < 4; k++) c.fillRect(cx + 3, cy + k * (cell / 4), cell - 6, 2);
+        c.fillRect(cx + cell / 2 - 1, cy + 3, 2, cell / 4);
+      }
+      const icon = t === 'lava' ? 'flame_px' : t === 'tombstone' ? 'tomb' : t === 'crumble' ? 'crack_px' : t === 'fixed_spike' ? 'spikes_on' : '';
+      if (icon === 'spikes_on') drawSpriteSized(c, icon, cx + cell / 2, cy + cell / 2, cell * 0.7);
+      else if (icon) drawSpriteCentered(c, icon, cx + cell / 2, cy + cell / 2, 2);
+      if (i === heroStartIndex(terrain)) drawSpriteSized(c, 'hero', cx + cell / 2, cy + cell / 2, cell * 0.8);
+    }
+  }
+
+  private presetStrip(c: CanvasRenderingContext2D, ids: string[], x: number, y: number): void {
+    ids.forEach((id, i) => {
+      const cx = x + (i % 7) * 62;
+      const cy = y + Math.floor(i / 7) * 62;
+      const def = CARD_DEFS[id];
+      cutRect(c, cx, cy, 56, 56, OUTLINE, 3);
+      cutRect(c, cx + 2, cy + 2, 52, 52, TYPE_COLOR[def.type].dark, 2);
+      drawSpriteSized(c, def.spriteKey, cx + 28, cy + 28, 40);
+    });
+  }
+
+  private drawBriefing(c: CanvasRenderingContext2D, m: Extract<Modal, { kind: 'briefing' }>): void {
+    const st = stageById(m.stageId);
+    if (!st) return;
+    const camp = this.ctx.save.data.campaign;
+    woodPanel(c, 20, 40, 500, 880, '#2e1b0f');
+    text(c, `STAGE ${st.id}`, W / 2, 80, { size: 22, color: '#facc15', align: 'center', font: 'en', outlineW: 3 });
+    text(c, st.name, W / 2, 112, { size: 18, color: '#fff7e6', align: 'center', font: 'koBold' });
+    this.starRow(c, camp.stars[st.id] ?? 0, W / 2 - 33, 128, 2);
+
+    this.miniMap(c, st.terrain, 50, 168, 42);
+    const tx = 210;
+    let ty = 172;
+    const line = (str: string, col: string, size = 13, font: 'ko' | 'koBold' = 'ko') => {
+      for (const l of wrapText(c, str, 280, size, font)) {
+        text(c, l, tx, ty, { size, font, color: col });
+        ty += size + 8;
+      }
+    };
+    line(objectiveText(st.objective), '#fde68a', 15, 'koBold');
+    ty += 4;
+    if (st.rule) line(st.rule, '#e7d7bd');
+    const special = [...new Set(st.terrain.filter((t) => t !== 'normal'))];
+    for (const t of special) line(`· ${TERRAIN_NAME[t]}`, '#d6b48a', 12);
+    line(`추천: ${st.tip}`, '#86efac', 12);
+    if (st.unlockReward && !(camp.stars[st.id] > 0)) line(`첫 클리어 보상: ${st.unlockReward.map((id) => CARD_DEFS[id].name).join(', ')}`, '#f9a8d4', 12);
+
+    // 등장 카드 (던전 덱)
+    text(c, '등장하는 던전 카드', 40, 350, { size: 13, font: 'koBold', color: '#fde68a' });
+    const shown = Object.entries(st.dungeonDeck).sort((a, b) => b[1] - a[1]).slice(0, 7);
+    shown.forEach(([id, cnt], i) => {
+      const x = 40 + i * 64;
+      this.miniCard(c, id, x, 364, 58, 70);
+      text(c, `x${cnt}`, x + 54, 374, { size: 9, font: 'en', align: 'right', color: '#ffffff', outlineW: 2 });
+    });
+
+    // 가방 덱 프리셋
+    const py = 470;
+    text(c, '가방 덱 (14장)', 40, py, { size: 15, font: 'koBold', color: '#fde68a' });
+    camp.presets.forEach((p, i) => {
+      this.btn(c, `bp-${i}`, 40 + i * 156, py + 16, 148, 48, { label: p.name, color: camp.activePreset === i ? 'gold' : 'wood', size: 13 }, () => {
+        camp.activePreset = i;
+        this.ctx.save.save();
+      });
+    });
+    const preset = camp.presets[camp.activePreset];
+    this.presetStrip(c, bagCards(preset), 40, py + 80);
+    const problem = presetProblem(preset);
+    if (problem) text(c, `편성 미완료: ${problem}`, W / 2, py + 214, { size: 13, align: 'center', font: 'koBold', color: '#fca5a5' });
+
+    this.btn(c, 'brief-deck', 40, 720, 200, 66, { label: '덱 편집', color: 'purple', size: 15 }, () => this.openDeck());
+    this.btn(c, 'brief-go', 252, 720, 248, 66, { label: '출격!', color: 'green', size: 18, enabled: !problem }, () => {
+      this.modals = [];
+      this.ctx.actions.startCampaign(st.id);
+    });
+    this.btn(c, 'brief-close', 170, 810, 200, 56, { label: 'CLOSE', color: 'wood' }, () => this.closeModal(m));
+  }
+
+  private drawDeck(c: CanvasRenderingContext2D, m: Extract<Modal, { kind: 'deck' }>): void {
+    const camp = this.ctx.save.data.campaign;
+    const preset = camp.presets[camp.activePreset];
+    woodPanel(c, 12, 24, 516, 912, '#2e1b0f');
+    text(c, 'BAG DECK', W / 2, 62, { size: 22, color: '#facc15', align: 'center', font: 'en', outlineW: 3 });
+    text(c, '무기 5 · 회복·방어 5 · 도구 4 · 같은 카드 최대 3장', W / 2, 90, { size: 12, color: '#d6b48a', align: 'center', font: 'ko' });
+    camp.presets.forEach((p, i) => {
+      this.btn(c, `dp-${i}`, 28 + i * 164, 106, 156, 46, { label: p.name, color: camp.activePreset === i ? 'gold' : 'wood', size: 13 }, () => {
+        camp.activePreset = i;
+        this.ctx.save.save();
+      });
+    });
+    const slots: BagSlot[] = ['weapons', 'survival', 'utility'];
+    slots.forEach((sl, i) => {
+      const full = preset[sl].length === BAG_SIZE[sl];
+      this.btn(c, `ds-${sl}`, 28 + i * 164, 162, 156, 50, { label: `${BAG_SLOT_NAME[sl]} ${preset[sl].length}/${BAG_SIZE[sl]}`, color: m.slot === sl ? (full ? 'green' : 'red') : 'wood', size: 12 }, () => (m.slot = sl));
+    });
+
+    // 현재 슬롯에 든 카드 (탭하면 빼기)
+    darkInset(c, 24, 222, 492, 132, '#3b2214', '#2a1810');
+    text(c, '탭하면 빼기', 40, 238, { size: 10, font: 'ko', color: '#a8a29e' });
+    const cur = preset[m.slot];
+    for (let i = 0; i < BAG_SIZE[m.slot]; i++) {
+      const x = 40 + i * 94;
+      const y = 250;
+      const id = cur[i];
+      if (!id) {
+        cutRect(c, x, y, 84, 96, 'rgba(255,255,255,0.08)', 4);
+        text(c, '+', x + 42, y + 48, { size: 22, align: 'center', font: 'en', color: '#78716c' });
+        continue;
+      }
+      this.miniCard(c, id, x, y, 84, 96);
+      this.region(`dcur-${i}`, x, y, 84, 96, () => {
+        cur.splice(i, 1);
+        m.focus = id;
+        audio.play('click');
+        this.ctx.save.save();
+      });
+    }
+
+    // 보유 카드 (탭하면 넣기)
+    text(c, '보유 카드 · 탭하면 넣기', 40, 376, { size: 13, font: 'koBold', color: '#fde68a' });
+    const pool = Object.keys(BAG_CARDS).filter((id) => slotAccepts(m.slot, id));
+    pool.forEach((id, i) => {
+      const x = 32 + (i % 4) * 120;
+      const y = 392 + Math.floor(i / 4) * 140;
+      const owned = camp.unlockedCards.includes(id);
+      const n = countIn(preset, id);
+      this.miniCard(c, id, x, y, 108, 122, !owned);
+      if (!owned) {
+        drawSprite(c, 'lock', x + 40, y + 40, 3);
+        const from = STAGES.find((s) => s.unlockReward?.includes(id));
+        text(c, from ? `${from.id} 클리어` : '잠김', x + 54, y + 112, { size: 10, align: 'center', font: 'koBold', color: '#fca5a5' });
+      } else text(c, `${n}/${BAG_MAX_COPIES}`, x + 100, y + 14, { size: 10, align: 'right', font: 'en', color: n >= BAG_MAX_COPIES ? '#fca5a5' : '#ffffff' });
+      this.region(`dpool-${id}`, x, y, 108, 122, () => {
+        m.focus = id;
+        if (!owned) {
+          this.toast('아직 해금되지 않은 카드예요');
+          return;
+        }
+        if (cur.length >= BAG_SIZE[m.slot]) this.toast(`${BAG_SLOT_NAME[m.slot]} 슬롯이 가득 찼어요`);
+        else if (n >= BAG_MAX_COPIES) this.toast('같은 카드는 3장까지');
+        else {
+          cur.push(id);
+          audio.play('equip');
+          this.ctx.save.save();
+        }
+      });
+    });
+    if (m.focus) {
+      const d = CARD_DEFS[m.focus];
+      darkInset(c, 24, 712, 492, 74, '#3b2214', '#2a1810');
+      text(c, d.name, 40, 732, { size: 14, font: 'koBold', color: '#fde68a' });
+      wrapText(c, d.desc, 456, 12).slice(0, 2).forEach((l, i) => text(c, l, 40, 754 + i * 18, { size: 12, font: 'ko', color: '#e7d7bd' }));
+    }
+    this.btn(c, 'deck-reset', 28, 806, 230, 56, { label: '기본으로 되돌리기', color: 'wood', size: 13 }, () => {
+      camp.presets[camp.activePreset] = defaultPresets()[camp.activePreset];
+      this.ctx.save.save();
+    });
+    const problem = presetProblem(preset);
+    this.btn(c, 'deck-done', 270, 806, 242, 56, { label: problem ? `완료 (${problem})` : '완료', color: problem ? 'gold' : 'green', size: problem ? 11 : 15 }, () => this.closeModal(m));
+  }
+
+  private miniCard(c: CanvasRenderingContext2D, id: string, x: number, y: number, w: number, h: number, dim = false): void {
+    const def = CARD_DEFS[id];
+    const col = TYPE_COLOR[def.type];
+    cutRect(c, x, y, w, h, OUTLINE, 4);
+    cutRect(c, x + 3, y + 3, w - 6, h - 6, dim ? '#57534e' : col.border, 3);
+    c.fillStyle = dim ? '#292524' : col.inner;
+    c.fillRect(x + 7, y + 7, w - 14, h - 30);
+    drawSpriteSized(c, def.spriteKey, x + w / 2, y + 7 + (h - 30) / 2, Math.min(w, h - 24) * 0.62);
+    text(c, def.name, x + w / 2, y + h - 12, { size: 11, align: 'center', font: 'koBold', color: '#ffffff', maxWidth: w - 8 });
+    if (dim) {
+      c.fillStyle = 'rgba(20,13,9,0.45)';
+      c.fillRect(x, y, w, h);
+    }
+  }
+
+  private drawAbyssReward(c: CanvasRenderingContext2D, m: Extract<Modal, { kind: 'abyssReward' }>): void {
+    woodPanel(c, 34, 200, 472, 560, '#2e1b0f');
+    text(c, `심연 ${m.floor}층 돌파!`, W / 2, 252, { size: 24, color: '#facc15', align: 'center', font: 'koBold', outlineW: 3 });
+    text(c, `다음 층부터 몬스터 공격 +${m.floor}`, W / 2, 286, { size: 13, color: '#fca5a5', align: 'center', font: 'ko' });
+    text(c, '보상을 하나 고르세요', W / 2, 316, { size: 14, color: '#fde68a', align: 'center', font: 'ko' });
+    const opts: [string, string, BtnColor][] = [
+      ['완전 회복', 'HP를 최대치까지', 'green'],
+      ['최대 HP +2', '최대 HP와 현재 HP +2', 'red'],
+      ['방어막 +4', '다음 층을 방어막과 함께', 'blue'],
+    ];
+    opts.forEach(([label, sub, col], i) => {
+      this.btn(c, `ar-${i}`, 70, 340 + i * 92, 400, 78, { label, sub, color: col, size: 16 }, () => {
+        this.closeModal(m);
+        this.ctx.actions.abyssPick(i);
+      });
+    });
+    this.btn(c, 'ar-quit', 150, 640, 240, 56, { label: '여기서 기록하고 나가기', color: 'wood', size: 12 }, () => {
+      this.closeModal(m);
+      this.ctx.actions.abyssPick(-1);
+    });
   }
 
   // ───────────────────────── 대장간 ─────────────────────────
@@ -1138,10 +1472,18 @@ export class UIManager implements MonetizationPresenter {
       c.scale(pulse, pulse);
       text(c, 'CLEAR!', 0, 0, { size: 42, align: 'center', font: 'en', color: '#facc15', outlineW: 4, shadow: '#b45309' });
       c.restore();
-      text(c, this.ctx.mode === 'DAILY' ? `${formatYMD(this.ctx.dateYMD, '.')} 던전 정복!` : `STAGE ${this.ctx.stage} 정복!`, W / 2, 300, { size: 16, align: 'center', font: 'koBold', color: '#fff7e6' });
+      const lc = this.ctx.lastClear;
+      if (this.ctx.stageId && lc) {
+        this.starRow(c, lc.stars, W / 2 - 48, 280, 3);
+        const extra = [lc.unlocked.length ? `새 카드: ${lc.unlocked.map((id) => CARD_DEFS[id].name).join(', ')}` : '', lc.rewardGold ? `챕터 별 보상 +${lc.rewardGold}G` : ''].filter(Boolean).join(' · ');
+        if (extra) text(c, extra, W / 2, 318, { size: 12, align: 'center', font: 'koBold', color: '#f9a8d4', maxWidth: 420 });
+      } else text(c, this.ctx.mode === 'DAILY' ? `${formatYMD(this.ctx.dateYMD, '.')} 던전 정복!` : `STAGE ${this.ctx.stage} 정복!`, W / 2, 300, { size: 16, align: 'center', font: 'koBold', color: '#fff7e6' });
     } else {
-      text(c, 'GAME OVER', W / 2, 250, { size: 34, align: 'center', font: 'en', color: '#ef4444', outlineW: 4 });
-      drawSpriteCentered(c, 'skull', W / 2, 300, 3);
+      const fr = s.failReason;
+      text(c, fr ? 'FAILED' : 'GAME OVER', W / 2, 250, { size: 34, align: 'center', font: 'en', color: '#ef4444', outlineW: 4 });
+      if (fr) text(c, fr === 'turns' ? '제한 턴 안에 목표를 이루지 못했어요' : '목표를 더 이상 이룰 수 없어요', W / 2, 296, { size: 14, align: 'center', font: 'koBold', color: '#fecaca' });
+      else if (this.ctx.mode === 'ABYSS') text(c, `심연 ${this.ctx.abyssFloor}층에서 쓰러졌다`, W / 2, 296, { size: 15, align: 'center', font: 'koBold', color: '#fecaca' });
+      else drawSpriteCentered(c, 'skull', W / 2, 300, 3);
     }
     // 점수 내역
     const rows: [string, string, number][] = [
@@ -1170,6 +1512,11 @@ export class UIManager implements MonetizationPresenter {
         this.btn(c, 'r-next', 60, 634, 260, 62, { label: 'NEXT STAGE', color: 'green', size: 14 }, () => {
           this.closeModal(m);
           this.ctx.actions.nextStage();
+        });
+      } else if (this.ctx.mode === 'ABYSS') {
+        this.btn(c, 'r-next', 60, 634, 260, 62, { label: 'CAMPAIGN', color: 'green', size: 14 }, () => {
+          this.closeModal(m);
+          this.ctx.actions.goMenu();
         });
       } else {
         this.btn(c, 'r-cal', 60, 634, 260, 62, { label: 'CALENDAR', color: 'green', size: 14 }, () => {

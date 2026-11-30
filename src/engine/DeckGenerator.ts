@@ -1,3 +1,6 @@
+import type { TerrainType as Terr } from '../data/types';
+import { STAGES as ALL_STAGES } from '../data/campaign';
+import { bagCards, type BagDeckPreset, type StageConfig } from '../data/campaign';
 import { BOSS_IDS, HERO_MAX_HP, makeCard } from '../data/cards';
 import { MODIFIERS, modifierForDay } from '../data/modifiers';
 import type { Card, ModifierId } from '../data/types';
@@ -220,4 +223,106 @@ export function generateStage(stage: number): GeneratedDeck & { modifier: Modifi
   const modifier = stageModifier(stage);
   const g = generateVerifiedDeck((0x51a9e000 + stage * 7919) >>> 0, (rng) => stageRecipe(stage, rng), modifier);
   return { ...g, modifier };
+}
+
+// ───────────────────────── v2.0 캠페인 덱 ─────────────────────────
+
+/** 스테이지별 고정 시드 (같은 스테이지 + 같은 가방이면 항상 같은 순서) */
+export function stageSeed(id: string): number {
+  let h = 0x2f6b1d3;
+  for (const ch of id) h = Math.imul(h ^ ch.charCodeAt(0), 0x5bd1e995) >>> 0;
+  return h >>> 0;
+}
+
+/**
+ * 던전 덱(스테이지 고정) + 가방 덱(플레이어 편성)을 섞는다.
+ * - 보스전: 보스는 마지막 3장 안
+ * - 현상금 사냥: 정예는 제한 턴 안에 반드시 등장하도록 배치
+ * - 생존전: 덱이 목표 턴보다 길도록 던전 카드를 계속 보충
+ * 커스텀 덱은 플레이어의 선택이므로 BFS 강제 검증은 하지 않는다(기획서 6장).
+ */
+export function buildCampaignDeck(stage: StageConfig, preset: BagDeckPreset, seedSalt = 0): Card[] {
+  const rng = mulberry32((stageSeed(stage.id) + seedSalt) >>> 0);
+  let uidN = 0;
+  const mk = (id: string): Card => {
+    const c = makeCard(id, `k${uidN++}`);
+    if (stage.overrides?.[id] !== undefined) c.value = stage.overrides[id];
+    if ((c.type === 'MONSTER' || c.type === 'MIMIC' || c.type === 'BOSS') && stage.monsterBonus) c.value += stage.monsterBonus;
+    if (c.type === 'POTION' && stage.potionBonus) c.value += stage.potionBonus;
+    if (c.type === 'SPIKES') c.active = rng() < 0.5;
+    return c;
+  };
+  const dungeonIds: string[] = [];
+  for (const [id, cnt] of Object.entries(stage.dungeonDeck)) for (let i = 0; i < cnt; i++) dungeonIds.push(id);
+  const spikeTimes = stage.modifier === 'SPIKE_MAZE' ? 2 : 1;
+  const ids = [...dungeonIds, ...bagCards(preset)];
+  if (spikeTimes > 1) ids.push(...dungeonIds.filter((id) => id === 'spikes' || id === 'big_spikes'));
+  let cards = shuffle(rng, ids.map(mk));
+
+  const o = stage.objective;
+  // 보스 배치
+  const bosses = cards.filter((c) => c.type === 'BOSS');
+  if (o.kind === 'defeat_boss') {
+    cards = cards.filter((c) => c.type !== 'BOSS');
+    for (const b of bosses) cards.splice(cards.length - Math.floor(rng() * 3), 0, b);
+  } else if (bosses.length) {
+    // 생존전 난입 보스: 첫 보드(8장)에는 나오지 않게 중반에
+    cards = cards.filter((c) => c.type !== 'BOSS');
+    for (const b of bosses) cards.splice(8 + Math.floor(rng() * Math.max(1, cards.length - 12)), 0, b);
+  }
+  // 정예 배치: 제한 턴 안에 등장
+  if (o.kind === 'hunt_elite') {
+    const elites = cards.filter((c) => c.elite);
+    cards = cards.filter((c) => !c.elite);
+    const hi = Math.min(cards.length, o.maxTurns - 2);
+    for (const e of elites) cards.splice(6 + Math.floor(rng() * Math.max(1, hi - 6)), 0, e);
+  }
+  // 생존전: 덱 길이 보장 (던전 카드 반복 보충, 보스·정예 제외)
+  if (o.kind === 'survive_turns') {
+    const refill = dungeonIds.filter((id) => !['orc_boss', 'lich', 'golem', 'dragon'].includes(id));
+    while (cards.length < o.targetTurns + 14) cards.push(...shuffle(rng, refill.map(mk)));
+  }
+  applyStaticModifiers(cards, stage.modifier ?? 'NONE');
+  return cards;
+}
+
+// ───────────────────────── v2.0 무한 심연 ─────────────────────────
+
+export interface AbyssFloor {
+  deck: Card[];
+  terrain: Terr[];
+  boss: boolean;
+}
+
+/**
+ * 무한 심연 한 층: 가방 덱 + 무작위 던전 카드. 층마다 몬스터 공격 +1,
+ * 3층마다 캠페인 지형 중 하나와 보스가 등장한다. 목표는 항상 전멸전.
+ */
+export function buildAbyssFloor(floor: number, preset: BagDeckPreset, runSeed: number): AbyssFloor {
+  const rng = mulberry32((runSeed ^ Math.imul(floor, 0x9e3779b1)) >>> 0);
+  const pick = <T>(arr: T[]): T => arr[Math.floor(rng() * arr.length)];
+  const monsters = ['slime', 'bat', 'spider', 'goblin', 'skeleton', 'goblin', 'skeleton', 'mimic'];
+  const ids: string[] = [];
+  for (let i = 0; i < 11; i++) ids.push(pick(monsters));
+  ids.push('spikes', pick(['spikes', 'big_spikes']));
+  ids.push('chest', pick(['gem', 'gold_chest']), pick(['chest', 'locked_chest']));
+  ids.push(...bagCards(preset));
+  let uidN = 0;
+  const bonus = floor - 1;
+  const cards = shuffle(rng, ids.map((id) => {
+    const c = makeCard(id, `a${floor}_${uidN++}`);
+    if (c.type === 'MONSTER' || c.type === 'MIMIC') c.value += bonus;
+    if (c.type === 'SPIKES') c.active = rng() < 0.5;
+    return c;
+  }));
+  const boss = floor % 3 === 0;
+  let terrain: Terr[] = Array(9).fill('normal');
+  if (boss) {
+    const special = ALL_STAGES.filter((s) => s.terrain.some((t) => t !== 'normal'));
+    terrain = pick(special).terrain.slice();
+    const b = makeCard(pick(['orc_boss', 'lich', 'golem', 'dragon']), `a${floor}_boss`);
+    b.value += Math.floor(bonus / 2);
+    cards.splice(cards.length - Math.floor(rng() * 3), 0, b);
+  }
+  return { deck: cards, terrain, boss };
 }

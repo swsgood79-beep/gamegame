@@ -12,14 +12,16 @@ import { classById } from './data/meta';
 import { skinById, type SkinDef } from './data/skins';
 import type { BoardSnapshot, GameMode, MoveResult } from './data/types';
 import type { IAPProduct } from './core/Monetization';
-import { generateDaily, generateStage } from './engine/DeckGenerator';
+import { buildAbyssFloor, buildCampaignDeck, generateDaily, generateStage } from './engine/DeckGenerator';
+import { nextStageId, stageById } from './data/campaign';
+import { objectiveText } from './engine/ObjectiveText';
 import { GameEngine } from './engine/GameEngine';
 import { BoardRenderer, BOARD_H, BOARD_W, BOARD_X, BOARD_Y, cellAt } from './render/BoardRenderer';
 import { H, W } from './render/Draw';
 import { loadPngSprites } from './render/PixelSprites';
 import { UIManager, type UIActions, type UIContext } from './render/UIManager';
 import type { Dir } from './engine/Rules';
-import { isLegalMove } from './engine/Rules';
+import { CLEAR_ALL, isLegalMove, type StartOptions } from './engine/Rules';
 
 class App implements UIContext, UIActions {
   scene: UIContext['scene'] = 'LOADING';
@@ -33,6 +35,11 @@ class App implements UIContext, UIActions {
   loadingText = '폰트 로딩';
   lastScoreWasBest = false;
   lastBanked = 0;
+  stageId = '';
+  abyssFloor = 0;
+  lastClear: UIContext['lastClear'] = null;
+  /** 무한 심연 진행 상태 (층 사이에 이어지는 체력·무기 등) */
+  private abyssRun: { seed: number; start: StartOptions; score: number } | null = null;
   meta: MetaProgress;
   actions: UIActions = this;
   private runClosed = false;
@@ -272,19 +279,20 @@ class App implements UIContext, UIActions {
   }
 
   // ───────── 게임 시작 ─────────
-  private begin(mode: GameMode, label: string, gen: () => ReturnType<typeof generateDaily>): void {
+  private begin(mode: GameMode, label: string, gen: () => ReturnType<typeof generateDaily>, extra?: Partial<StartOptions>): void {
     this.ui.closeAll();
-    this.wipe(() => this.loadGame(mode, label, gen));
+    this.wipe(() => this.loadGame(mode, label, gen, extra));
   }
 
-  private loadGame(mode: GameMode, label: string, gen: () => ReturnType<typeof generateDaily>): void {
+  private loadGame(mode: GameMode, label: string, gen: () => ReturnType<typeof generateDaily>, extra?: Partial<StartOptions>): void {
     this.scene = 'LOADING';
     this.loadingText = label;
     // 로딩 오버레이를 한 프레임 그린 뒤 BFS 검증 실행
     setTimeout(() => {
       const t0 = performance.now();
       const g = gen();
-      const start = mode === 'STAGE' ? this.meta.stageStart() : undefined;
+      const start: StartOptions | undefined =
+        mode === 'STAGE' ? { ...this.meta.stageStart(), ...extra } : mode === 'ABYSS' ? (extra as StartOptions) : undefined;
       this.engine = new GameEngine({ mode, stage: this.stage, dateYMD: this.dateYMD, deck: g.deck, modifier: g.modifier, verified: g.verified, start });
       this.mode = mode;
       this.scene = 'GAME';
@@ -296,22 +304,100 @@ class App implements UIContext, UIActions {
       const ms = Math.round(performance.now() - t0);
       console.info(`[deck] seed=${g.seed} attempts=${g.attempts} verified=${g.verified} ${ms}ms`);
       const mod = modifierById(g.modifier);
-      this.ui.toast(g.modifier === 'NONE' ? '던전 입장! 인접 카드를 탭하세요' : `오늘의 룰: ${mod.name}`);
+      const st = this.stageId ? stageById(this.stageId) : undefined;
+      if (st) this.ui.toast(objectiveText(st.objective));
+      else if (mode === 'ABYSS') this.ui.toast(`심연 ${this.abyssFloor}층 · 몬스터 공격 +${this.abyssFloor - 1}`);
+      else this.ui.toast(g.modifier === 'NONE' ? '던전 입장! 인접 카드를 탭하세요' : `오늘의 룰: ${mod.name}`);
     }, 50);
   }
 
   startDaily(ymd: string): void {
     this.dateYMD = ymd;
+    this.stageId = '';
+    this.abyssRun = null;
     this.begin('DAILY', 'BFS 솔버로 클리어 가능성 검증 중', () => generateDaily(ymd));
   }
 
   startStage(stage: number): void {
     this.stage = Math.max(1, stage);
+    this.stageId = '';
+    this.abyssRun = null;
     this.begin('STAGE', `STAGE ${this.stage} · BFS 검증 중`, () => generateStage(this.stage));
   }
 
   nextStage(): void {
-    this.startStage(this.stage + 1);
+    if (!this.stageId) {
+      this.startStage(this.stage + 1);
+      return;
+    }
+    const next = nextStageId(this.stageId);
+    if (next) this.ui.openBriefing(next);
+    else this.ui.openCampaign(4);
+  }
+
+  // ───────── v2.0 캠페인 / 무한 심연 ─────────
+  startCampaign(id: string): void {
+    const st = stageById(id);
+    if (!st) return;
+    const camp = this.save.data.campaign;
+    const preset = camp.presets[camp.activePreset];
+    this.stageId = id;
+    this.abyssRun = null;
+    this.lastClear = null;
+    this.begin('STAGE', `STAGE ${id} · ${st.name}`, () => ({ deck: buildCampaignDeck(st, preset), modifier: st.modifier ?? 'NONE', seed: 0, attempts: 1, verified: false }), {
+      terrain: st.terrain,
+      objective: st.objective,
+    });
+  }
+
+  startAbyss(): void {
+    const base = this.meta.stageStart();
+    this.abyssRun = { seed: (Date.now() ^ 0x5eed) >>> 0, start: { ...base, hp: base.maxHp }, score: 0 };
+    this.startAbyssFloor(1);
+  }
+
+  private startAbyssFloor(floor: number): void {
+    const run = this.abyssRun;
+    if (!run) return;
+    const camp = this.save.data.campaign;
+    const f = buildAbyssFloor(floor, camp.presets[camp.activePreset], run.seed);
+    this.stageId = '';
+    this.abyssFloor = floor;
+    this.begin('ABYSS', `무한 심연 ${floor}층${f.boss ? ' · 보스 층' : ''}`, () => ({ deck: f.deck, modifier: 'NONE', seed: run.seed, attempts: 1, verified: false }), {
+      ...run.start,
+      terrain: f.terrain,
+      objective: CLEAR_ALL,
+    });
+  }
+
+  /** 심연 층 보상 선택 (−1 = 기록하고 나가기) */
+  abyssPick(choice: number): void {
+    const run = this.abyssRun;
+    const e = this.engine;
+    if (!run || !e) return;
+    if (choice < 0) {
+      this.meta.recordAbyss(this.abyssFloor, run.score);
+      this.abyssRun = null;
+      this.goMenu();
+      return;
+    }
+    const h = e.state.hero;
+    const next: StartOptions = {
+      ...run.start,
+      maxHp: h.maxHp,
+      hp: Math.max(1, h.hp),
+      keys: h.keys,
+      shield: 0,
+      weapon: h.weaponDur > 0 ? { atk: h.weaponAtk, dur: h.weaponDur, name: h.weaponName, sprite: h.weaponSprite, id: h.weaponId } : null,
+    };
+    if (choice === 0) next.hp = next.maxHp;
+    if (choice === 1) {
+      next.maxHp += 2;
+      next.hp = (next.hp ?? 0) + 2;
+    }
+    if (choice === 2) next.shield = 4;
+    run.start = next;
+    this.startAbyssFloor(this.abyssFloor + 1);
   }
 
   retry(): void {
@@ -321,7 +407,7 @@ class App implements UIContext, UIActions {
     this.closeRun(false);
     this.wipe(() => {
       // 스테이지 모드는 최신 강화/직업을 반영
-      const start = cfg.mode === 'STAGE' ? this.meta.stageStart() : cfg.start;
+      const start = cfg.mode === 'STAGE' ? { ...this.meta.stageStart(), terrain: cfg.start?.terrain, objective: cfg.start?.objective } : cfg.start;
       this.engine = new GameEngine({ ...cfg, start });
       this.runClosed = false;
       this.lastBanked = 0;
@@ -452,19 +538,26 @@ class App implements UIContext, UIActions {
       audio.stopMusic(false);
       // 패배 골드는 결과창을 떠날 때(재시도/메뉴) 적립 — 부활/UNDO 기회를 남겨둔다
       this.lastBanked = Math.floor(e.state.gold / 2);
+      if (this.mode === 'ABYSS' && this.abyssRun) this.meta.recordAbyss(this.abyssFloor - 1, this.abyssRun.score + e.score);
       this.renderer.shake(10);
       setTimeout(() => e === this.engine && e.phase === 'GAME_OVER' && this.ui.openResult(false), 650);
     } else if (phase === 'VICTORY') {
       const score = e.score;
       this.lastScoreWasBest = score > this.save.data.bestScore;
       if (this.mode === 'DAILY') this.save.recordDaily(this.dateYMD, score);
-      else this.save.recordStage(this.stage, score);
+      else if (this.stageId) this.lastClear = this.meta.recordStageClear(this.stageId, e.state.hero.hp, e.undoCount);
+      else if (this.mode === 'STAGE') this.save.recordStage(this.stage, score);
+      if (this.mode === 'ABYSS' && this.abyssRun) {
+        this.abyssRun.score += score;
+        this.meta.recordAbyss(this.abyssFloor, this.abyssRun.score);
+      }
       this.closeRun(true);
       audio.stopMusic(false);
       audio.play('victory');
       this.renderer.burst(W / 2, 400, ['#facc15', '#fde68a', '#22c55e', '#38bdf8', '#ef4444'], 80, 0.5);
       this.renderer.celebrate();
-      setTimeout(() => e === this.engine && this.ui.openResult(true), 700);
+      const floor = this.abyssFloor;
+      setTimeout(() => e === this.engine && (this.mode === 'ABYSS' ? this.ui.openAbyssReward(floor) : this.ui.openResult(true)), 700);
     } else if (this.queuedDir) {
       const d = this.queuedDir;
       this.queuedDir = null;
@@ -492,7 +585,7 @@ class App implements UIContext, UIActions {
       this.renderer.render(c, e.state, {
         interactive: e.phase === 'PLAYER_TURN' && !this.ui.modalOpen && !this.inputLocked(),
         skin: this.skin,
-        heroSprite: e.config.mode === 'STAGE' ? classById(this.save.data.heroClass).sprite : 'hero',
+        heroSprite: e.config.mode !== 'DAILY' ? classById(this.save.data.heroClass).sprite : 'hero',
       });
       if (e.phase === 'PLAYER_TURN' || e.phase === 'ANIMATING') {
         audio.playMusic(e.state.board.some((card) => card.type === 'BOSS') ? 'boss' : 'dungeon');

@@ -844,6 +844,7 @@ SPRITES.mod_fragile_blade = SPRITES.glass_sword;
 SPRITES.mod_spike_maze = SPRITES.spikes_on;
 SPRITES.mod_no_healing = SPRITES.no_heal;
 SPRITES.mod_greed_curse = SPRITES.gem;
+SPRITES.star_off = recolor('star', { Y: 'G', y: 'D' });
 SPRITES.claw_grey = recolor('claw', { R: 'g', r: 'G', W: 'w' });
 SPRITES.claw_steel = recolor('claw', { R: 'g', r: 'G', W: 'W' });
 SPRITES.locked_chest = recolor('chest', { y: 'G', Y: 'w', N: 'n', n: 'D' });
@@ -854,6 +855,10 @@ SPRITES.cursed_sword = recolor('sword', { W: 'M', w: 'V', y: 'v', Y: 'Z', N: 'v'
 SPRITES.antidote = recolor('potion_red', { R: 'E', r: 'e', P: 'L' });
 SPRITES.holy_water = recolor('potion_red', { R: 'C', r: 'B', P: 'W', N: 'Y', n: 'y' });
 SPRITES.merchant = recolor('chest', { N: 'T', n: 'N', y: 'Y', Y: 'U' });
+SPRITES.elite_goblin = SPRITES.goblin;
+SPRITES.skeleton_knight = SPRITES.skeleton;
+SPRITES.elite_mimic = SPRITES.mimic;
+SPRITES.guardian = SPRITES.golem;
 SPRITES.dragon = recolor('orc', { e: 'r', E: 'R', G: 'r', g: 'O', w: 'Y', R: 'Y', r: 'O' });
 SPRITES.hero_rogue = recolor('hero', { R: 'e', r: 'z', w: 'G', g: 'D', b: 'n', B: 'N', Y: 'g', y: 'G' });
 SPRITES.hero_cleric = recolor('hero', { R: 'Y', r: 'y', b: 'w', B: 'W', Y: 'B', y: 'b' });
@@ -936,7 +941,33 @@ const WORLD: Record<string, { h: number; float?: number }> = {
   gem: { h: 0.64 },
   gold_chest: { h: 0.7 },
   locked_chest: { h: 0.68 },
+  // v2.0
+  dragon: { h: 1.25 },
+  elite_goblin: { h: 0.98 },
+  skeleton_knight: { h: 1.05 },
+  elite_mimic: { h: 0.85 },
+  guardian: { h: 1.08 },
+  bomb: { h: 0.7 },
+  vamp_dagger: { h: 0.62 },
+  holy_water: { h: 0.7 },
+  antidote: { h: 0.7 },
+  silver_sword: { h: 0.82 },
+  iron_shield: { h: 0.76 },
+  merchant: { h: 0.95 },
+  cursed_sword: { h: 0.86 },
 };
+
+/** 전용 PNG가 아직 없을 때 대신 쓸 일러스트 (정예 → 기본 몬스터) */
+const PNG_FALLBACK: Record<string, string> = {
+  elite_goblin: 'goblin',
+  skeleton_knight: 'skeleton',
+  elite_mimic: 'mimic',
+  guardian: 'golem',
+};
+
+function png(key: string): HTMLImageElement | undefined {
+  return pngs.get(key) ?? (PNG_FALLBACK[key] ? pngs.get(PNG_FALLBACK[key]) : undefined);
+}
 /** 너비 상한 (기준 크기 대비). 날개 넓은 박쥐 등이 카드 밖으로 나가지 않게 */
 const MAX_W = 1.3;
 
@@ -961,7 +992,7 @@ export async function loadPngSprites(): Promise<number> {
 }
 
 export function hasPng(key: string): boolean {
-  return pngs.has(key);
+  return png(key) !== undefined;
 }
 
 export function getPng(key: string): HTMLImageElement | undefined {
@@ -1007,7 +1038,7 @@ function worldBox(key: string, img: HTMLImageElement, size: number): { w: number
 
 /** 중심 기준, size = 용사 키에 해당하는 기준 크기 (PNG 우선) */
 export function drawSpriteSized(ctx: CanvasRenderingContext2D, key: string, cx: number, cy: number, size: number, src?: CanvasImageSource): void {
-  const img = pngs.get(key);
+  const img = png(key);
   if (img) {
     const b = worldBox(key, img, size);
     // 높이가 작은 몬스터도 같은 바닥선에 서도록 아래쪽 기준으로 맞춘 뒤 중심 정렬
@@ -1022,7 +1053,7 @@ export function drawSpriteSized(ctx: CanvasRenderingContext2D, key: string, cx: 
 
 /** (x, y) 좌상단 기준으로 정수 배율 픽셀 퍼펙트 렌더링 */
 export function drawSprite(ctx: CanvasRenderingContext2D, key: string, x: number, y: number, scale: number): void {
-  if (pngs.has(key)) {
+  if (hasPng(key)) {
     const { box } = matrixBox(key, scale);
     drawSpriteSized(ctx, key, x + box / 2, y + box / 2, box);
     return;
@@ -1036,7 +1067,7 @@ export function drawSprite(ctx: CanvasRenderingContext2D, key: string, x: number
 export function drawSilhouetteCentered(ctx: CanvasRenderingContext2D, key: string, cx: number, cy: number, scale: number): void {
   const ck = `__sil_${key}`;
   let cv = cache.get(ck);
-  const img = pngs.get(key);
+  const img = png(key);
   if (!cv) {
     if (img) {
       const c2 = document.createElement('canvas');
@@ -1065,7 +1096,7 @@ export function drawSilhouetteCentered(ctx: CanvasRenderingContext2D, key: strin
 
 /** 중심 좌표 기준 렌더링 */
 export function drawSpriteCentered(ctx: CanvasRenderingContext2D, key: string, cx: number, cy: number, scale: number): void {
-  if (pngs.has(key)) {
+  if (hasPng(key)) {
     const { box, m } = matrixBox(key, scale);
     drawSpriteSized(ctx, key, cx, cy, box * (m >= 16 ? PNG_BOOST : 1));
     return;

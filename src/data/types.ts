@@ -91,7 +91,7 @@ export interface BoardSnapshot {
 
 export type GamePhase = 'PLAYER_TURN' | 'ANIMATING' | 'GAME_OVER' | 'VICTORY';
 
-export type GameMode = 'STAGE' | 'DAILY';
+export type GameMode = 'STAGE' | 'DAILY' | 'ABYSS';
 
 export interface SaveData {
   bestScore: number;
@@ -110,6 +110,14 @@ export interface SaveData {
   achievements: string[];
   bestiary: Record<string, { seen: number; slain: number }>;
   stats: { kills: number; bossKills: number; mimicKills: number; clears: number; runs: number };
+  campaign: {
+    stars: Record<string, number>; // 스테이지 id → 최고 별 (0~3)
+    unlockedCards: string[]; // 가방 덱에 넣을 수 있는 카드
+    presets: { name: string; weapons: string[]; survival: string[]; utility: string[] }[];
+    activePreset: number;
+    claimed: string[]; // 받은 챕터 별 보상 ('1:5' 형식)
+    abyssBest: { floor: number; score: number };
+  };
   perks: {
     noAdsUnlimitedUndo: boolean;
     retroSkinBundle: boolean;

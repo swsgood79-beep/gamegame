@@ -43,6 +43,18 @@
 - 앱이 백그라운드로 가면 오디오 suspend, 복귀 시 resume + BGM 재개(`audio.setBackground`).
 - 아주 작은 크기(16px)에서는 일러스트 대신 도트를 쓴다: `orc_px` 같은 `*_px` 키.
 
+## v2.0 볼륨 확장 (기획서: 제미나이 v2.0 볼륨 확장 기획서)
+- 데일리는 그대로(전 칸 normal 지형 + 전멸전). 스테이지 모드 = **캠페인 4챕터×5 = 20스테이지** (`src/data/campaign.ts`의 `STAGES`).
+- `BoardSnapshot`에 `terrain`(9칸), `blocked`(붕괴로 막힌 칸), `fixedOn`, `objective`, `progress` 추가. 이동 가능 칸은 반드시 `legalMoves(s)` / `isLegalMove` 사용(ADJ 직접 사용 금지).
+- 지형 6종: pillar·pit(이동 불가, 보충 없음), fixed_spike(매 턴 토글, 피해 2), tombstone(3턴마다 인접 칸에 해골), crumble(떠난 칸 1턴 봉쇄), lava(HP-1, 그 전투 무기 ATK+2).
+- 목표 5종: clear_all · loot_chests · survive_turns · hunt_elite(턴 제한 초과 시 failReason 'turns') · defeat_boss. 목표 불가능해지면 failReason 'stuck'.
+- 신규 카드: 타입 BOMB/HOLY/MERCHANT 추가, 무기 효과는 `hero.weaponId`로 판정(vamp_dagger 흡혈, silver_sword 언데드·미믹 +2, cursed_sword 턴마다 HP-1). 정예(`elite`), 언데드(`undead`) 플래그. 보스 dragon(3턴마다 무작위 칸 용암화).
+- 가방 덱: 무기 5 / 회복·방어 5 / 도구 4, 같은 카드 3장까지, 프리셋 3개(`save.campaign.presets`). 도구 슬롯은 회복·방어 카드로도 채울 수 있음. 캠페인 덱 = `buildCampaignDeck(stage, preset)`(BFS 강제 검증 없음).
+- 별: ★클리어 ★★HP5+ ★★★UNDO 0. 챕터 별 5/10/15 → 150/300/500G. 첫 클리어 해금: 1-5 폭탄·흡혈, 2-2 성수, 2-5 해독·은검, 3-2 철벽, 3-5 상인·저주검.
+- 무한 심연: 4-5 클리어 후. 층마다 몬스터 +1, 3층마다 캠페인 지형 + 보스. 층 클리어 시 보상 3택(완전 회복/최대 HP+2/방어막+4), 체력·무기·열쇠 유지. 최고 기록은 `campaign.abyssBest`.
+- 밸런스 테스트: `tests/campaign.test.ts`가 20스테이지 모두 기본 "균형형" 가방으로 솔버 클리어 가능한지 확인.
+- 신규 그림 프롬프트: `docs/gemini_prompts_v4_expansion.pdf`. 정예는 전용 PNG가 없으면 기본 몬스터 일러스트로 대체(`PNG_FALLBACK`).
+
 ## 앱 아이콘 · 스플래시 · 로고
 - `src/assets/sprites/logo.png` 가 있으면 메뉴 타이틀을 로고 일러스트로 표시(없으면 글자 타이틀).
 - `resources/icon.png`(1024), `resources/splash.png`(세로 원본), `resources/splash-square.png`(2732 정사각형, Capacitor assets용). 웹 파비콘·홈 화면 아이콘은 `public/`.
