@@ -21,7 +21,7 @@ const CELL: Record<CardType, string> = {
 
 /** Wordle 스타일 결과 텍스트 (공유 텍스트 전용 — 게임 화면에는 이모지를 쓰지 않음) */
 export function buildShareText(o: {
-  mode: 'DAILY' | 'STAGE' | 'ABYSS';
+  mode: 'DAILY' | 'STAGE' | 'ABYSS' | 'RUN';
   dateYMD: string;
   stage: number;
   modifierName: string;

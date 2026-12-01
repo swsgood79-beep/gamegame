@@ -26,6 +26,9 @@ import { heroStartIndex } from '../engine/Rules';
 import { drawPngFill, drawSilhouetteCentered, drawSprite, drawSpriteCentered, drawSpriteSized, getPng, hasPng } from './PixelSprites';
 import { HERO_CARD } from '../engine/Rules';
 import { makeCard } from '../data/cards';
+import { FLOOR_THEMES, relicById, ROOM_INFO, type EventDef, type FloorTheme, type RoomKind } from '../data/run';
+import { choiceEnabled, restHeal, rewardText, type MapNode, type RestChoice, type Reward, type RunState } from '../engine/Run';
+import { monstersOnBoard } from '../engine/Rules';
 
 export interface UIActions {
   undo(): void;
@@ -43,10 +46,24 @@ export interface UIActions {
   startCampaign(stageId: string): void;
   startAbyss(): void;
   abyssPick(choice: number): void;
+  startRun(): void;
+  continueRun(): void;
+  pickRoom(id: number): void;
+  exitRoom(): void;
+  runReward(r: Reward | null): void;
+  runBuy(i: number): void;
+  runLeave(): void;
+  runRest(c: RestChoice): void;
+  runEvent(i: number): string;
+  runTreasure(): void;
+  endRun(): void;
 }
 
 export interface UIContext {
-  scene: 'LOADING' | 'MENU' | 'GAME';
+  scene: 'LOADING' | 'MENU' | 'GAME' | 'MAP';
+  run: RunState | null;
+  runReachable(): number[];
+  savedRun(): RunState | null;
   save: SaveManager;
   monet: MockMonetization;
   engine: GameEngine | null;
@@ -80,7 +97,15 @@ type Modal =
   | { kind: 'briefing'; t: number; stageId: string }
   | { kind: 'deck'; t: number; slot: BagSlot; focus: string }
   | { kind: 'abyssReward'; t: number; floor: number }
-  | { kind: 'objective'; t: number };
+  | { kind: 'objective'; t: number }
+  | { kind: 'runStart'; t: number }
+  | { kind: 'runReward'; t: number; options: Reward[]; title: string; sub: string }
+  | { kind: 'runShop'; t: number }
+  | { kind: 'runRest'; t: number }
+  | { kind: 'runEvent'; t: number; ev: EventDef; result: string | null }
+  | { kind: 'runTreasure'; t: number; loot: { relic: string | null; gold: number } }
+  | { kind: 'runEnd'; t: number; win: boolean; score: number; best: boolean; banked: number }
+  | { kind: 'relics'; t: number };
 
 interface Hit {
   id: string;
@@ -195,7 +220,7 @@ export class UIManager implements MonetizationPresenter {
     if (!top) return false;
     if (top.kind === 'ad') return true;
     if (top.kind === 'iap') top.resolve(false);
-    if (top.kind === 'result') return true;
+    if (top.kind === 'result' || top.kind === 'runReward' || top.kind === 'runEvent' || top.kind === 'runTreasure' || top.kind === 'runRest' || top.kind === 'runEnd') return true;
     this.closeModal(top);
     return true;
   }
@@ -326,10 +351,16 @@ export class UIManager implements MonetizationPresenter {
   // ───────────────────────── 메인 진입점 ─────────────────────────
 
   drawScene(c: CanvasRenderingContext2D): void {
-    if (this.ctx.scene === 'GAME') {
+    if (this.ctx.scene === 'GAME' && this.ctx.mode === 'RUN') {
+      this.drawHUD(c);
+      this.drawRunRoomBanner(c);
+      this.drawRunConsole(c);
+    } else if (this.ctx.scene === 'GAME') {
       this.drawHUD(c);
       this.drawBanner(c);
       this.drawConsole(c);
+    } else if (this.ctx.scene === 'MAP') {
+      this.drawRunMap(c);
     } else if (this.ctx.scene === 'MENU') {
       this.drawMenu(c);
     }
@@ -391,6 +422,30 @@ export class UIManager implements MonetizationPresenter {
           break;
         case 'objective':
           this.drawObjective(c, m);
+          break;
+        case 'runStart':
+          this.drawRunStart(c, m);
+          break;
+        case 'runReward':
+          this.drawRunReward(c, m);
+          break;
+        case 'runShop':
+          this.drawRunShop(c, m);
+          break;
+        case 'runRest':
+          this.drawRunRest(c, m);
+          break;
+        case 'runEvent':
+          this.drawRunEvent(c, m);
+          break;
+        case 'runTreasure':
+          this.drawRunTreasure(c, m);
+          break;
+        case 'runEnd':
+          this.drawRunEnd(c, m);
+          break;
+        case 'relics':
+          this.drawRelics(c, m);
           break;
       }
       c.restore();
@@ -465,6 +520,10 @@ export class UIManager implements MonetizationPresenter {
     if (this.ctx.mode === 'DAILY') {
       text(c, 'DAILY', 86, 26, { size: 15, align: 'center', color: '#fde68a', font: 'en' });
       text(c, formatYMD(this.ctx.dateYMD, '.'), 86, 45, { size: 10, align: 'center', color: '#d6b48a', font: 'en' });
+    } else if (this.ctx.mode === 'RUN' && this.ctx.run) {
+      text(c, `B${this.ctx.run.depth}F`, 86, 26, { size: 15, align: 'center', color: '#fca5a5', font: 'en' });
+      const nd = this.ctx.run.at >= 0 ? this.ctx.run.nodes[this.ctx.run.at] : null;
+      text(c, nd ? `${ROOM_INFO[nd.kind].name}방` : '', 86, 46, { size: 12, align: 'center', color: '#fde68a', font: 'koBold' });
     } else if (this.ctx.mode === 'ABYSS') {
       text(c, 'ABYSS', 86, 26, { size: 15, align: 'center', color: '#fca5a5', font: 'en' });
       text(c, `${this.ctx.abyssFloor}층`, 86, 46, { size: 12, align: 'center', color: '#fde68a', font: 'koBold' });
@@ -479,8 +538,13 @@ export class UIManager implements MonetizationPresenter {
     text(c, `${fmtNum(s.gold)}g`, 286, 35, { size: 17, align: 'center', color: '#facc15', font: 'en', maxWidth: 140 });
     // 우: SCORE
     this.hudPanel(c, 376, 8, 156, 52);
-    text(c, 'SCORE', 454, 24, { size: 9, align: 'center', color: '#d6b48a', font: 'en' });
-    text(c, fmtNum(e.score), 454, 44, { size: 15, align: 'center', color: '#ffffff', font: 'en', maxWidth: 140 });
+    if (this.ctx.mode === 'RUN' && this.ctx.run) {
+      text(c, 'ROOM', 454, 24, { size: 9, align: 'center', color: '#d6b48a', font: 'en' });
+      text(c, `${this.ctx.run.rooms}`, 454, 44, { size: 15, align: 'center', color: '#ffffff', font: 'en' });
+    } else {
+      text(c, 'SCORE', 454, 24, { size: 9, align: 'center', color: '#d6b48a', font: 'en' });
+      text(c, fmtNum(e.score), 454, 44, { size: 15, align: 'center', color: '#ffffff', font: 'en', maxWidth: 140 });
+    }
 
     // HP 바
     drawSprite(c, 'heart', 10, 76, 3);
@@ -511,7 +575,10 @@ export class UIManager implements MonetizationPresenter {
 
     // 다음 카드 미리보기 + 남은 덱
     const next = s.deck[s.deckPos];
-    if (next) {
+    if (this.ctx.mode === 'RUN') {
+      drawSpriteSized(c, 'skull', 248, 90, 34);
+      text(c, `x${monstersOnBoard(s)}`, 276, 92, { size: 11, font: 'en', color: '#fca5a5' });
+    } else if (next) {
       const col = TYPE_COLOR[next.type];
       cutRect(c, 228, 66, 42, 50, OUTLINE, 4);
       cutRect(c, 231, 69, 36, 44, col.border, 3);
@@ -524,10 +591,11 @@ export class UIManager implements MonetizationPresenter {
     } else {
       drawCardBack(c, this.ctx.skin, 232, 72, 34, 42);
     }
-    text(c, `x${remainingDeck(s)}`, 276, 92, { size: 11, font: 'en', color: '#fff7e6' });
+    if (this.ctx.mode !== 'RUN') text(c, `x${remainingDeck(s)}`, 276, 92, { size: 11, font: 'en', color: '#fff7e6' });
 
     // 아이콘 버튼
-    this.btn(c, 'hud-cal', 320, 68, 66, 46, { label: '', icon: 'calendar', iconScale: 3, color: 'wood' }, () => this.openDaily());
+    if (this.ctx.mode === 'RUN') this.btn(c, 'hud-cal', 320, 68, 66, 46, { label: '', icon: 'star', iconScale: 3, color: 'purple' }, () => this.openRelics());
+    else this.btn(c, 'hud-cal', 320, 68, 66, 46, { label: '', icon: 'calendar', iconScale: 3, color: 'wood' }, () => this.openDaily());
     this.btn(c, 'hud-snd', 392, 68, 66, 46, { label: '', icon: this.soundIcon(), iconScale: 3, color: 'wood' }, () => this.ctx.actions.toggleMute());
     this.btn(c, 'hud-home', 464, 68, 66, 46, { label: '', icon: 'home', iconScale: 3, color: 'wood' }, () => this.ctx.actions.goMenu());
   }
@@ -669,10 +737,12 @@ export class UIManager implements MonetizationPresenter {
     const today = this.ctx.today;
     const mod = modifierForDay(fromYMD(today).getDay());
     const done = this.ctx.save.isCompleted(today);
-    this.btn(c, 'm-daily', 40, 408, 460, 78, { label: 'DAILY CHALLENGE', sub: `${formatYMD(today, '.')} · ${mod.name}${done ? ' · 클리어!' : ''}`, color: 'green', size: 18 }, () => this.openDaily());
+    const saved = this.ctx.savedRun();
+    const rb = save.runBest;
+    this.btn(c, 'm-run', 40, 408, 460, 78, { label: '던전 원정', sub: saved ? `이어하기 · 지하 ${saved.depth}층 · 방 ${saved.rooms}` : `로그라이크 · 최고 지하 ${rb.depth || '-'}층 · 완주 ${rb.wins}회`, color: 'red', size: 20 }, () => this.openRunStart());
+    this.btn(c, 'm-daily', 40, 494, 225, 78, { label: 'DAILY', sub: `${mod.name}${done ? ' · 클리어' : ''}`, color: 'green', size: 16 }, () => this.openDaily());
     const cleared = this.ctx.meta.clearedCount();
-    const nextSt = STAGES.find((x) => !this.ctx.meta.stageCleared(x.id)) ?? STAGES[STAGES.length - 1];
-    this.btn(c, 'm-stage', 40, 494, 460, 78, { label: 'CAMPAIGN', sub: `${nextSt.id} ${nextSt.name} · ${cls.name} · 클리어 ${cleared}/20`, color: 'blue', size: 18 }, () => this.openCampaign());
+    this.btn(c, 'm-stage', 275, 494, 225, 78, { label: 'CAMPAIGN', sub: `클리어 ${cleared}/20`, color: 'blue', size: 16 }, () => this.openCampaign());
     this.btn(c, 'm-forge', 40, 580, 225, 66, { label: '대장간', icon: 'anvil', iconScale: 2, color: 'red', size: 14 }, () => this.openForge());
     this.btn(c, 'm-codex', 275, 580, 225, 66, { label: '도감·업적', icon: 'book', iconScale: 2, color: 'teal', size: 14 }, () => this.openCodex());
     this.btn(c, 'm-skins', 40, 654, 225, 60, { label: 'SKINS', color: 'purple', size: 15 }, () => this.openSkins());
@@ -1614,6 +1684,14 @@ export class UIManager implements MonetizationPresenter {
         this.closeModal(m);
         this.ctx.actions.retry();
       });
+    } else if (this.ctx.mode === 'RUN') {
+      const free = this.ctx.monet.adFree;
+      this.btn(c, 'r-revive', 60, 548, 420, 66, { label: 'REVIVE', sub: e.canRevive() ? 'HP 절반으로 부활 + 직전 턴 복귀 (방당 1회)' : '이미 부활을 사용했어요', color: 'green', enabled: e.canRevive(), badge: free ? undefined : 'AD', size: 16 }, () => this.ctx.actions.revive());
+      this.btn(c, 'r-undo', 60, 624, 420, 60, { label: 'UNDO', sub: '한 턴 되돌리기', color: 'blue', enabled: e.canUndo(), badge: free ? undefined : e.freeUndos > 0 ? 'FREE' : 'AD' }, () => this.ctx.actions.undo());
+      this.btn(c, 'r-end', 60, 694, 420, 60, { label: '원정 끝내기', color: 'red', size: 15 }, () => {
+        this.closeModal(m);
+        this.ctx.actions.endRun();
+      });
     } else {
       const free = this.ctx.monet.adFree;
       this.btn(c, 'r-revive', 60, 548, 420, 66, { label: 'REVIVE', sub: e.canRevive() ? 'HP 5 부활 + 직전 턴 복귀 (판당 1회)' : '이미 부활을 사용했어요', color: 'green', enabled: e.canRevive(), badge: free ? undefined : 'AD', size: 16 }, () => this.ctx.actions.revive());
@@ -1628,6 +1706,501 @@ export class UIManager implements MonetizationPresenter {
         this.ctx.actions.goMenu();
       });
     }
+  }
+
+  // ───────────────────────── 던전 원정 (로그라이크) ─────────────────────────
+
+  openRunStart(): void {
+    this.open({ kind: 'runStart', t: 0 });
+  }
+  openRunReward(options: Reward[], title: string, sub: string): void {
+    this.open({ kind: 'runReward', t: 0, options, title, sub });
+  }
+  openRunShop(): void {
+    this.open({ kind: 'runShop', t: 0 });
+  }
+  openRunRest(): void {
+    this.open({ kind: 'runRest', t: 0 });
+  }
+  openRunEvent(ev: EventDef): void {
+    this.open({ kind: 'runEvent', t: 0, ev, result: null });
+  }
+  openRunTreasure(loot: { relic: string | null; gold: number }): void {
+    this.open({ kind: 'runTreasure', t: 0, loot });
+  }
+  openRunEnd(win: boolean, score: number, best: boolean, banked: number): void {
+    this.open({ kind: 'runEnd', t: 0, win, score, best, banked });
+  }
+  openRelics(): void {
+    this.open({ kind: 'relics', t: 0 });
+  }
+
+  private roomIcon(kind: RoomKind, th: FloorTheme): string {
+    switch (kind) {
+      case 'fight':
+        return ['goblin', 'skeleton', 'gargoyle', 'imp'][th.depth - 1] ?? 'goblin';
+      case 'elite':
+        return CARD_DEFS[th.elite].spriteKey;
+      case 'boss':
+        return CARD_DEFS[th.boss].spriteKey;
+      case 'treasure':
+        return 'gold_chest';
+      case 'shop':
+        return 'merchant';
+      case 'rest':
+        return 'torch';
+      case 'event':
+        return '';
+    }
+  }
+
+  /** 원정 상단 바: 층 · HP · 골드 · 열쇠 · 무기 · 유물 */
+  private runHeader(c: CanvasRenderingContext2D, run: RunState): void {
+    const th = FLOOR_THEMES[run.depth - 1];
+    c.fillStyle = '#2e1b0f';
+    c.fillRect(0, 0, W, 132);
+    c.fillStyle = OUTLINE;
+    c.fillRect(0, 128, W, 4);
+    text(c, `지하 ${run.depth}층 · ${th.name}`, 16, 26, { size: 20, color: '#fde68a', font: 'koBold' });
+    this.btn(c, 'rm-home', 464, 8, 66, 42, { label: '', icon: 'home', iconScale: 3, color: 'wood' }, () => this.ctx.actions.goMenu());
+    this.btn(c, 'rm-snd', 392, 8, 66, 42, { label: '', icon: this.soundIcon(), iconScale: 3, color: 'wood' }, () => this.ctx.actions.toggleMute());
+    const h = run.hero;
+    drawSprite(c, 'heart', 12, 54, 3);
+    const segs = h.maxHp;
+    const segW = Math.max(6, Math.floor((150 - 2 * (segs - 1)) / segs));
+    cutRect(c, 45, 53, segW * segs + 2 * (segs - 1) + 6, 26, OUTLINE, 3);
+    for (let i = 0; i < segs; i++) {
+      c.fillStyle = i < h.hp ? '#ef4444' : '#3b1a1a';
+      c.fillRect(48 + i * (segW + 2), 56, segW, 20);
+    }
+    text(c, `${h.hp}/${h.maxHp}`, 48 + (segW * segs + 2 * (segs - 1)) / 2, 66, { size: 11, align: 'center', font: 'en', outlineW: 2 });
+    drawSprite(c, 'coin', 222, 54, 3);
+    text(c, `${run.gold}G`, 254, 66, { size: 14, color: '#facc15', font: 'en' });
+    for (let i = 0; i < h.keys; i++) drawSprite(c, 'key_small', 330 + i * 18, 58, 2);
+    if (h.shield > 0) {
+      drawSprite(c, 'shield', 390, 56, 2);
+      text(c, `${h.shield}`, 418, 66, { size: 11, font: 'en' });
+    }
+    const wpn = h.weaponDur > 0 ? `${h.weaponName} ATK ${h.weaponAtk} · 내구 ${h.weaponDur}` : '맨손';
+    if (h.weaponDur > 0 && h.weaponSprite) drawSpriteSized(c, h.weaponSprite, 26, 104, 26);
+    text(c, wpn, 44, 104, { size: 13, color: h.weaponDur > 0 ? '#fff7e6' : '#a8a29e', font: 'ko', maxWidth: 220 });
+    // 유물 아이콘 줄
+    const rx0 = 286;
+    run.relics.slice(0, 8).forEach((id, k) => {
+      const r = relicById(id);
+      const x = rx0 + k * 30;
+      cutRect(c, x, 90, 28, 28, OUTLINE, 3);
+      cutRect(c, x + 2, 92, 24, 24, '#4a2c18', 2);
+      drawSpriteSized(c, r.icon, x + 14, 104, 20);
+    });
+    if (run.relics.length > 8) text(c, `+${run.relics.length - 8}`, rx0 + 8 * 30 + 2, 104, { size: 10, font: 'en' });
+    if (!run.relics.length) text(c, '유물 없음', rx0 + 4, 104, { size: 12, color: '#8b6a4a', font: 'ko' });
+    this.region('rm-relics', rx0, 88, 250, 32, () => this.openRelics());
+  }
+
+  /** 지도 화면: 줄마다 2~3개의 방, 통로, 안개. 빛나는 방을 탭하면 들어간다 */
+  drawRunMap(c: CanvasRenderingContext2D): void {
+    const run = this.ctx.run;
+    if (!run) return;
+    const th = FLOOR_THEMES[run.depth - 1];
+    // 어두운 동굴 바탕 + 층 테마 색 안개
+    c.fillStyle = '#0d0907';
+    c.fillRect(0, 0, W, H);
+    for (let k = 0; k < 140; k++) {
+      const x = (k * 97) % W;
+      const y = 140 + ((k * 61) % 660);
+      c.fillStyle = k % 3 ? 'rgba(255,240,220,0.025)' : 'rgba(0,0,0,0.35)';
+      c.fillRect(x, y, 30 + (k % 5) * 10, 14);
+    }
+    const fog = c.createRadialGradient(W / 2, 480, 40, W / 2, 480, 420);
+    fog.addColorStop(0, `${th.tint}55`);
+    fog.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = fog;
+    c.fillRect(0, 130, W, 680);
+    this.runHeader(c, run);
+    const reach = new Set(this.ctx.runReachable());
+    const curRow = run.at < 0 ? -1 : run.nodes[run.at].row;
+    const top = 212;
+    const rowH = 84;
+    const pos = (nd: MapNode) => ({ x: 78 + nd.col * 128, y: top + nd.row * rowH });
+    const visible = (nd: MapNode) => nd.kind === 'boss' || nd.row <= curRow + 2;
+    // 입구 표시
+    text(c, '▼ 입구', W / 2, top - 22, { size: 12, align: 'center', color: '#d6b48a', font: 'koBold' });
+    // 통로
+    for (const a of run.nodes) {
+      const pa = pos(a);
+      for (const id of a.next) {
+        const b = run.nodes[id];
+        const pb = pos(b);
+        const walked = run.visited.includes(a.id) && run.visited.includes(b.id);
+        const live = a.id === run.at && reach.has(b.id);
+        c.strokeStyle = walked ? '#c08a4f' : live ? '#facc15' : visible(a) && visible(b) ? '#5c381f' : '#2a211b';
+        c.lineWidth = walked || live ? 7 : 5;
+        c.beginPath();
+        c.moveTo(pa.x, pa.y + 30);
+        c.lineTo(pb.x, pb.y - 30);
+        c.stroke();
+      }
+    }
+    if (run.at < 0) {
+      for (const id of reach) {
+        const p = pos(run.nodes[id]);
+        c.strokeStyle = '#facc15';
+        c.lineWidth = 5;
+        c.beginPath();
+        c.moveTo(W / 2, top - 12);
+        c.lineTo(p.x, p.y - 30);
+        c.stroke();
+      }
+    }
+    const pulse = 0.5 + 0.5 * Math.sin(this.time / 170);
+    for (const nd of run.nodes) {
+      const p = pos(nd);
+      const boss = nd.kind === 'boss';
+      const w = boss ? 150 : 96;
+      const h = boss ? 70 : 62;
+      const x = p.x - w / 2;
+      const y = p.y - h / 2;
+      const done = run.visited.includes(nd.id) && nd.id !== run.at;
+      const here = nd.id === run.at;
+      const can = reach.has(nd.id);
+      const passed = !done && !here && nd.row <= curRow;
+      const info = ROOM_INFO[nd.kind];
+      cutRect(c, x, y, w, h, OUTLINE, 5);
+      if (!visible(nd)) {
+        cutRect(c, x + 3, y + 3, w - 6, h - 6, '#1c1714', 4);
+        text(c, '?', p.x, p.y, { size: 22, align: 'center', font: 'en', color: '#4a403a' });
+        continue;
+      }
+      cutRect(c, x + 3, y + 3, w - 6, h - 6, done || passed ? '#2a2420' : info.color, 4);
+      c.fillStyle = 'rgba(255,255,255,0.08)';
+      c.fillRect(x + 6, y + 5, w - 12, 3);
+      const ic = this.roomIcon(nd.kind, th);
+      c.globalAlpha = passed ? 0.35 : done ? 0.55 : 1;
+      if (ic) drawSpriteSized(c, ic, p.x, p.y - 7, boss ? 52 : 40);
+      else text(c, '?', p.x, p.y - 7, { size: 24, align: 'center', font: 'en', color: '#c7d2fe' });
+      text(c, boss ? `보스 · ${CARD_DEFS[th.boss].name}` : info.name, p.x, y + h - 10, { size: 11, align: 'center', font: 'koBold', outlineW: 2, maxWidth: w - 8 });
+      c.globalAlpha = 1;
+      if (done) {
+        c.strokeStyle = '#22c55e';
+        c.lineWidth = 4;
+        c.beginPath();
+        c.moveTo(x + w - 26, y + 14);
+        c.lineTo(x + w - 18, y + 22);
+        c.lineTo(x + w - 6, y + 6);
+        c.stroke();
+      }
+      if (here) {
+        c.strokeStyle = '#facc15';
+        c.lineWidth = 4;
+        c.strokeRect(x - 4, y - 4, w + 8, h + 8);
+      }
+      if (can) {
+        c.globalAlpha = 0.5 + pulse * 0.5;
+        c.strokeStyle = '#fde68a';
+        c.lineWidth = 3;
+        c.setLineDash([7, 5]);
+        c.strokeRect(x - 5 - pulse * 2, y - 5 - pulse * 2, w + 10 + pulse * 4, h + 10 + pulse * 4);
+        c.setLineDash([]);
+        c.globalAlpha = 1;
+        this.region(`node-${nd.id}`, x - 8, y - 8, w + 16, h + 16, () => this.ctx.actions.pickRoom(nd.id));
+      }
+    }
+    // 용사 말
+    const hp = run.at < 0 ? { x: W / 2 - 60, y: top - 24 } : pos(run.nodes[run.at]);
+    const bob = Math.sin(this.time / 260) * 3;
+    drawSpriteSized(c, classById(this.ctx.save.data.heroClass).sprite, hp.x + (run.at < 0 ? 46 : 54), hp.y - 6 + bob, 44);
+    // 하단 안내
+    woodPanel(c, 8, 806, 524, 146, '#2e1b0f');
+    text(c, '다음 방을 고르세요', 26, 830, { size: 16, color: '#fde68a', font: 'koBold' });
+    text(c, '빛나는 방을 탭 · 지나간 줄로는 돌아갈 수 없다', 26, 856, { size: 12, color: '#d6b48a', font: 'ko' });
+    const legend: [RoomKind, string][] = [['fight', '전투'], ['elite', '정예·유물'], ['event', '?'], ['shop', '상점'], ['rest', '휴식'], ['treasure', '보물']];
+    legend.forEach(([k, label], i) => {
+      const lx = 26 + i * 84;
+      const ic = this.roomIcon(k, th);
+      cutRect(c, lx, 872, 26, 26, OUTLINE, 3);
+      cutRect(c, lx + 2, 874, 22, 22, ROOM_INFO[k].color, 2);
+      if (ic) drawSpriteSized(c, ic, lx + 13, 885, 20);
+      else text(c, '?', lx + 13, 886, { size: 12, align: 'center', font: 'en' });
+      text(c, label, lx + 32, 886, { size: 11, color: '#e7d7bd', font: 'ko', maxWidth: 52 });
+    });
+    text(c, `방 ${run.rooms} · 처치 ${run.kills} · 유물 ${run.relics.length}`, 26, 926, { size: 12, color: '#a8a29e', font: 'ko' });
+    this.btn(c, 'rm-relic-btn', 380, 902, 140, 42, { label: '유물 보기', color: 'purple', size: 13 }, () => this.openRelics());
+  }
+
+  /** 방 안 HUD 변형 (원정) */
+  private drawRunRoomBanner(c: CanvasRenderingContext2D): void {
+    const e = this.ctx.engine;
+    const run = this.ctx.run;
+    if (!e || !run) return;
+    const s = e.state;
+    const x = 40;
+    const y = 128;
+    const w = 460;
+    const h = 36;
+    const left = monstersOnBoard(s);
+    const open = left === 0;
+    const blink = Math.floor(this.time / 300) % 2 === 0;
+    cutRect(c, x, y, w, h, OUTLINE, 5);
+    cutRect(c, x + 3, y + 3, w - 6, h - 6, open ? (blink ? '#15803d' : '#166534') : '#3b2214', 4);
+    if (open) {
+      text(c, '문이 열렸다! 아래 문으로 ▼', x + 14, y + h / 2 + 1, { size: 15, color: '#ffffff', font: 'koBold' });
+      text(c, '남은 아이템은 챙겨가세요', x + w - 12, y + h / 2 + 1, { size: 12, color: '#bbf7d0', align: 'right', font: 'ko' });
+      this.region('banner', x, y, w, h, () => this.ctx.actions.exitRoom());
+    } else {
+      drawSpriteSized(c, 'skull', x + 22, y + h / 2, 22);
+      text(c, `남은 적 ${left}`, x + 40, y + h / 2 + 1, { size: 15, color: '#fca5a5', font: 'koBold' });
+      text(c, '모두 쓰러뜨리면 문이 열린다', x + w - 12, y + h / 2 + 1, { size: 12, color: '#e7d7bd', align: 'right', font: 'ko' });
+    }
+  }
+
+  private drawRunConsole(c: CanvasRenderingContext2D): void {
+    const e = this.ctx.engine;
+    const run = this.ctx.run;
+    if (!e || !run) return;
+    woodPanel(c, 8, 786, 524, 168, '#3b2214');
+    const free = this.ctx.monet.adFree;
+    const canAct = e.phase === 'PLAYER_TURN';
+    const open = monstersOnBoard(e.state) === 0;
+    const y = 804;
+    const bh = 92;
+    this.btn(c, 'undo', 22, y, 117, bh, { label: 'UNDO', icon: 'undo', color: 'blue', enabled: e.canUndo(), badge: free ? undefined : e.freeUndos > 0 ? 'FREE' : 'AD' }, () => this.ctx.actions.undo());
+    this.btn(c, 'hint', 147, y, 117, bh, { label: 'HINT', icon: 'bulb', color: 'gold', enabled: canAct && !open, badge: free ? undefined : 'AD' }, () => this.ctx.actions.hint());
+    this.btn(c, 'relics', 272, y, 117, bh, { label: '유물', icon: 'star', color: 'purple', badge: run.relics.length ? String(run.relics.length) : undefined }, () => this.openRelics());
+    this.btn(c, 'exit', 397, y, 121, bh, { label: '다음 방', icon: 'arrow_down', color: open ? 'green' : 'grey', enabled: open }, () => this.ctx.actions.exitRoom());
+    const th = FLOOR_THEMES[run.depth - 1];
+    text(c, `${th.name} · 방 ${run.rooms} · 턴 ${e.state.turn} · 처치 ${run.kills + e.state.monstersSlain}`, W / 2, 922, { size: 13, color: '#fde68a', align: 'center', font: 'ko' });
+  }
+
+  private drawRunStart(c: CanvasRenderingContext2D, m: Extract<Modal, { kind: 'runStart' }>): void {
+    const saved = this.ctx.savedRun();
+    woodPanel(c, 30, 150, 480, 660, '#2e1b0f');
+    text(c, '던전 원정', W / 2, 196, { size: 28, align: 'center', font: 'koBold', color: '#facc15', outlineW: 3 });
+    text(c, 'ROGUELIKE', W / 2, 228, { size: 12, align: 'center', font: 'en', color: '#fca5a5' });
+    const lines = [
+      '· 지하 4층 던전을 방에서 방으로 뚫고 내려간다',
+      '· 갈림길 지도에서 다음 방을 직접 고른다 (전투·정예·상점·휴식·보물·???)',
+      '· 방 안 카드는 고정 — 적을 모두 쓰러뜨리면 문이 열린다',
+      '· 체력·무기·열쇠·골드·유물은 방을 넘어 이어진다',
+      '· 쓰러지면 원정 끝 · 매번 지도와 방이 새로 만들어진다',
+    ];
+    let y = 270;
+    for (const l of lines) {
+      for (const w of wrapText(c, l, 420, 14)) {
+        text(c, w, 56, y, { size: 14, color: '#e7d7bd', font: 'ko' });
+        y += 24;
+      }
+      y += 4;
+    }
+    const b = this.ctx.save.data.runBest;
+    text(c, `최고 기록: 지하 ${b.depth || '-'}층 · ${fmtNum(b.score)}점 · 완주 ${b.wins}회`, W / 2, y + 14, { size: 13, align: 'center', color: '#fde68a', font: 'koBold' });
+    text(c, `직업·대장간 강화가 적용됩니다 (${classById(this.ctx.save.data.heroClass).name})`, W / 2, y + 40, { size: 12, align: 'center', color: '#a8a29e', font: 'ko' });
+    if (saved) {
+      this.btn(c, 'rs-cont', 60, 598, 420, 70, { label: '이어하기', sub: `지하 ${saved.depth}층 · 방 ${saved.rooms} · HP ${saved.hero.hp}/${saved.hero.maxHp}`, color: 'green', size: 18 }, () => {
+        this.closeModal(m);
+        this.ctx.actions.continueRun();
+      });
+      this.btn(c, 'rs-new', 60, 678, 205, 58, { label: '새 원정', sub: '지금 원정 포기', color: 'red', size: 15 }, () => {
+        this.closeModal(m);
+        this.ctx.actions.startRun();
+      });
+      this.btn(c, 'rs-close', 275, 678, 205, 58, { label: '닫기', color: 'wood', size: 15 }, () => this.closeModal(m));
+    } else {
+      this.btn(c, 'rs-new', 60, 620, 420, 76, { label: '원정 시작!', color: 'red', size: 20 }, () => {
+        this.closeModal(m);
+        this.ctx.actions.startRun();
+      });
+      this.btn(c, 'rs-close', 170, 710, 200, 54, { label: '닫기', color: 'wood', size: 15 }, () => this.closeModal(m));
+    }
+  }
+
+  private rewardCard(c: CanvasRenderingContext2D, id: string, r: Reward, x: number, y: number, w: number, h: number, onPick: () => void, price?: number, enabled = true): void {
+    const t = rewardText(r);
+    const pressed = this.isPressed(id, x, y, w, h);
+    const dy = pressed ? 3 : 0;
+    cutRect(c, x, y + dy, w, h, OUTLINE, 6);
+    const relic = r.kind === 'relic';
+    cutRect(c, x + 3, y + 3 + dy, w - 6, h - 6, enabled ? (relic ? '#4c1d95' : '#5c381f') : '#3f3f46', 5);
+    c.fillStyle = relic ? '#c4b5fd' : '#c08a4f';
+    c.fillRect(x + 8, y + 6 + dy, w - 16, 3);
+    cutRect(c, x + 12, y + 12 + dy, h - 24, h - 24, OUTLINE, 4);
+    cutRect(c, x + 14, y + 14 + dy, h - 28, h - 28, relic ? '#2e1065' : '#2e1b0f', 3);
+    drawSpriteSized(c, t.icon, x + h / 2, y + h / 2 + dy, h - 40);
+    const tx = x + h + 2;
+    text(c, t.label, tx, y + 26 + dy, { size: 16, font: 'koBold', color: enabled ? '#fff7e6' : '#a1a1aa', maxWidth: w - h - (price !== undefined ? 70 : 12) });
+    const lines = wrapText(c, t.sub, w - h - 14, 12);
+    lines.slice(0, 2).forEach((l, i) => text(c, l, tx, y + 50 + i * 18 + dy, { size: 12, font: 'ko', color: enabled ? '#e7d7bd' : '#a1a1aa' }));
+    if (price !== undefined) {
+      drawSprite(c, 'coin', x + w - 66, y + 14 + dy, 2);
+      text(c, `${price}`, x + w - 12, y + 24 + dy, { size: 13, font: 'en', align: 'right', color: enabled ? '#facc15' : '#a1a1aa' });
+    }
+    this.region(id, x, y, w, h, onPick, enabled);
+  }
+
+  private drawRunReward(c: CanvasRenderingContext2D, m: Extract<Modal, { kind: 'runReward' }>): void {
+    const n = m.options.length;
+    const ch = 92;
+    const top = 290 - (n - 3) * 46;
+    woodPanel(c, 24, top - 120, 492, 120 + n * (ch + 10) + 100, '#2e1b0f');
+    text(c, m.title, W / 2, top - 82, { size: 24, align: 'center', font: 'koBold', color: '#facc15', outlineW: 3 });
+    text(c, m.sub, W / 2, top - 48, { size: 13, align: 'center', font: 'ko', color: '#fde68a', maxWidth: 440 });
+    m.options.forEach((r, i) => {
+      this.rewardCard(c, `rw-${i}`, r, 44, top + i * (ch + 10), 452, ch, () => {
+        this.closeModal(m);
+        this.ctx.actions.runReward(r);
+      });
+    });
+    this.btn(c, 'rw-skip', 170, top + n * (ch + 10) + 16, 200, 50, { label: '건너뛰기', color: 'wood', size: 13 }, () => {
+      this.closeModal(m);
+      this.ctx.actions.runReward(null);
+    });
+  }
+
+  private drawRunShop(c: CanvasRenderingContext2D, m: Extract<Modal, { kind: 'runShop' }>): void {
+    const run = this.ctx.run;
+    if (!run || !run.shop) return;
+    woodPanel(c, 16, 70, 508, 840, '#2e1b0f');
+    drawSpriteSized(c, 'merchant', 76, 132, 84);
+    text(c, '떠돌이 상점', 130, 116, { size: 24, font: 'koBold', color: '#facc15', outlineW: 3 });
+    text(c, '"골드만 있으면 뭐든 팔지."', 130, 148, { size: 13, font: 'ko', color: '#e7d7bd' });
+    drawSprite(c, 'coin', 366, 104, 3);
+    text(c, `${run.gold}G`, 400, 116, { size: 18, font: 'en', color: '#facc15' });
+    run.shop.items.forEach((it, i) => {
+      const y = 190 + i * 104;
+      const can = !it.sold && run.gold >= it.price;
+      if (it.sold) {
+        cutRect(c, 36, y, 468, 94, OUTLINE, 6);
+        cutRect(c, 39, y + 3, 462, 88, '#27201c', 5);
+        text(c, `${rewardText(it.reward).label} · 판매 완료`, W / 2, y + 47, { size: 14, align: 'center', font: 'koBold', color: '#78716c' });
+        return;
+      }
+      this.rewardCard(c, `shop-${i}`, it.reward, 36, y, 468, 94, () => this.ctx.actions.runBuy(i), it.price, can);
+    });
+    this.btn(c, 'shop-leave', 140, 832, 260, 60, { label: '상점 나가기', color: 'green', size: 16 }, () => {
+      this.closeModal(m);
+      this.ctx.actions.runLeave();
+    });
+  }
+
+  private drawRunRest(c: CanvasRenderingContext2D, m: Extract<Modal, { kind: 'runRest' }>): void {
+    const run = this.ctx.run;
+    if (!run) return;
+    woodPanel(c, 34, 200, 472, 540, '#2e1b0f');
+    const fl = Math.sin(this.time / 120) * 2;
+    drawSpriteSized(c, 'torch', W / 2, 270 + fl, 70);
+    text(c, '모닥불', W / 2, 330, { size: 24, align: 'center', font: 'koBold', color: '#facc15', outlineW: 3 });
+    text(c, '잠시 쉬어 갈 수 있다. 하나만 고르세요', W / 2, 362, { size: 13, align: 'center', font: 'ko', color: '#fde68a' });
+    const h = run.hero;
+    const opts: [RestChoice, string, string, BtnColor, boolean][] = [
+      ['heal', '휴식', `HP +${restHeal(run)} (현재 ${h.hp}/${h.maxHp})`, 'green', h.hp < h.maxHp],
+      ['sharpen', '무기 손질', h.weaponDur > 0 ? `${h.weaponName} ATK +1 · 내구 +1` : '무기가 없어요', 'blue', h.weaponDur > 0],
+      ['meditate', '명상', '최대 HP +1', 'purple', true],
+    ];
+    opts.forEach(([id, label, sub, col, en], i) => {
+      this.btn(c, `rest-${id}`, 70, 390 + i * 96, 400, 82, { label, sub, color: col, enabled: en, size: 17 }, () => {
+        this.closeModal(m);
+        this.ctx.actions.runRest(id);
+      });
+    });
+  }
+
+  private drawRunEvent(c: CanvasRenderingContext2D, m: Extract<Modal, { kind: 'runEvent' }>): void {
+    const run = this.ctx.run;
+    if (!run) return;
+    woodPanel(c, 30, 170, 480, 620, '#2e1b0f');
+    cutRect(c, W / 2 - 54, 196, 108, 108, OUTLINE, 6);
+    cutRect(c, W / 2 - 51, 199, 102, 102, '#312e81', 5);
+    drawSpriteSized(c, m.ev.icon, W / 2, 250, 76);
+    text(c, m.ev.title, W / 2, 336, { size: 22, align: 'center', font: 'koBold', color: '#facc15', outlineW: 3 });
+    let y = 372;
+    for (const l of wrapText(c, m.result ?? m.ev.text, 420, 15)) {
+      text(c, l, W / 2, y, { size: 15, align: 'center', font: 'ko', color: m.result ? '#bbf7d0' : '#e7d7bd' });
+      y += 24;
+    }
+    if (m.result) {
+      this.btn(c, 'ev-ok', 150, 680, 240, 62, { label: '계속', color: 'green', size: 16 }, () => {
+        this.closeModal(m);
+        this.ctx.actions.runLeave();
+      });
+      return;
+    }
+    m.ev.choices.forEach((ch, i) => {
+      const en = choiceEnabled(run, ch);
+      this.btn(c, `ev-${i}`, 60, 500 + i * 92, 420, 80, { label: ch.label, sub: ch.sub, color: i === 0 ? 'gold' : 'wood', enabled: en, size: 17 }, () => {
+        m.result = this.ctx.actions.runEvent(i);
+        m.t = 0;
+      });
+    });
+  }
+
+  private drawRunTreasure(c: CanvasRenderingContext2D, m: Extract<Modal, { kind: 'runTreasure' }>): void {
+    woodPanel(c, 34, 220, 472, 500, '#2e1b0f');
+    const pop = easeOutBack(clamp01(m.t / 400));
+    drawSpriteSized(c, 'gold_chest', W / 2, 300, 90 * pop);
+    text(c, '보물 상자를 열었다!', W / 2, 380, { size: 22, align: 'center', font: 'koBold', color: '#facc15', outlineW: 3 });
+    if (m.loot.relic) {
+      this.rewardCard(c, 'tr-relic', { kind: 'relic', id: m.loot.relic }, 50, 410, 440, 96, () => undefined);
+    }
+    drawSprite(c, 'coin', W / 2 - 50, 532, 3);
+    text(c, `+${m.loot.gold}G`, W / 2 - 14, 544, { size: 20, font: 'en', color: '#facc15' });
+    this.btn(c, 'tr-ok', 140, 610, 260, 66, { label: '챙기기', color: 'green', size: 18 }, () => {
+      this.closeModal(m);
+      this.ctx.actions.runTreasure();
+    });
+  }
+
+  private drawRelics(c: CanvasRenderingContext2D, m: Extract<Modal, { kind: 'relics' }>): void {
+    const run = this.ctx.run;
+    woodPanel(c, 24, 120, 492, 720, '#2e1b0f');
+    this.modalTitle(c, 'RELICS', '이번 원정의 유물 (원정 내내 효과 유지)', 160);
+    const list = run?.relics ?? [];
+    if (!list.length) text(c, '아직 유물이 없어요. 정예·보물·상점에서 얻을 수 있어요', W / 2, 300, { size: 13, align: 'center', font: 'ko', color: '#a8a29e', maxWidth: 440 });
+    list.forEach((id, i) => {
+      const r = relicById(id);
+      const y = 222 + i * 58;
+      if (y > 740) return;
+      cutRect(c, 44, y, 452, 52, OUTLINE, 4);
+      cutRect(c, 46, y + 2, 448, 48, '#3b2214', 3);
+      drawSpriteSized(c, r.icon, 72, y + 26, 34);
+      text(c, r.name, 98, y + 16, { size: 14, font: 'koBold', color: '#fde68a' });
+      text(c, r.desc, 98, y + 36, { size: 11, font: 'ko', color: '#e7d7bd', maxWidth: 390 });
+    });
+    this.btn(c, 'rl-close', 170, 768, 200, 54, { label: '닫기', color: 'wood', size: 15 }, () => this.closeModal(m));
+  }
+
+  private drawRunEnd(c: CanvasRenderingContext2D, m: Extract<Modal, { kind: 'runEnd' }>): void {
+    const run = this.ctx.run;
+    woodPanel(c, 34, 200, 472, 560, '#2e1b0f');
+    if (m.win) text(c, '원정 완주!', W / 2, 256, { size: 34, align: 'center', font: 'koBold', color: '#facc15', outlineW: 4, shadow: '#b45309' });
+    else text(c, '원정 실패', W / 2, 256, { size: 34, align: 'center', font: 'koBold', color: '#ef4444', outlineW: 4 });
+    if (run) {
+      const th = FLOOR_THEMES[run.depth - 1];
+      text(c, m.win ? '화염룡을 쓰러뜨리고 던전을 정복했다!' : `지하 ${run.depth}층 ${th.name}에서 쓰러졌다`, W / 2, 298, { size: 15, align: 'center', font: 'koBold', color: m.win ? '#fde68a' : '#fecaca' });
+      darkInset(c, 60, 326, 420, 200, '#3b2214', '#2a1810');
+      const rows: [string, string][] = [
+        ['도달한 층', `지하 ${run.depth}층`],
+        ['지나온 방', `${run.rooms}개`],
+        ['처치', `${run.kills}마리`],
+        ['유물', `${run.relics.length}개`],
+        ['골드', `${run.gold}G`],
+      ];
+      rows.forEach(([k, v], i) => {
+        text(c, k, 84, 352 + i * 34, { size: 14, font: 'ko', color: '#d6b48a' });
+        text(c, v, 456, 352 + i * 34, { size: 14, font: 'koBold', align: 'right', color: '#ffffff' });
+      });
+    }
+    text(c, 'SCORE', 84, 556, { size: 14, font: 'en', color: '#facc15' });
+    text(c, fmtNum(m.score), 456, 556, { size: 20, font: 'en', align: 'right', color: '#facc15' });
+    if (m.best) text(c, 'NEW BEST!', W / 2, 590, { size: 13, font: 'en', align: 'center', color: Math.floor(this.time / 200) % 2 ? '#4ade80' : '#facc15' });
+    if (m.banked > 0) text(c, `+${m.banked}G 은행 적립 (대장간에서 사용)`, W / 2, 616, { size: 12, font: 'ko', align: 'center', color: '#fde68a' });
+    this.btn(c, 're-again', 60, 650, 205, 62, { label: '새 원정', color: 'red', size: 16 }, () => {
+      this.closeModal(m);
+      this.ctx.actions.startRun();
+    });
+    this.btn(c, 're-menu', 275, 650, 205, 62, { label: 'MENU', color: 'wood', size: 16 }, () => {
+      this.closeModal(m);
+      this.ctx.actions.goMenu();
+    });
   }
 
   get skin(): SkinDef {

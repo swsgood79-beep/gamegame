@@ -1,5 +1,5 @@
 import type { BoardSnapshot } from '../data/types';
-import { applyMove } from './Rules';
+import { applyMove, isVictory } from './Rules';
 
 export type PreviewTone = 'deadly' | 'danger' | 'bad' | 'good' | 'gold' | 'neutral' | 'win';
 
@@ -16,6 +16,8 @@ export interface MovePreview {
 export function previewMove(s: BoardSnapshot, to: number): MovePreview | null {
   const r = applyMove(s, to);
   if (!r) return null;
+  // 이미 정리된 방(던전 원정)에서 걷는 것은 '승리'로 표시하지 않는다
+  const won = r.outcome === 'VICTORY' && !(s.objective.kind === 'clear_all' && isVictory(s));
   const h0 = s.hero;
   const h1 = r.state.hero;
   const hp = Math.max(0, h1.hp) - h0.hp;
@@ -148,7 +150,7 @@ export function previewMove(s: BoardSnapshot, to: number): MovePreview | null {
     lines.push('이 수를 두면 쓰러집니다!');
     return { label: '사망!', tone: 'deadly', lines };
   }
-  if (r.outcome === 'VICTORY') parts.push(s.objective.kind === 'clear_all' ? 'CLEAR!' : '목표 달성!');
+  if (won) parts.push(s.objective.kind === 'clear_all' ? 'CLEAR!' : '목표 달성!');
   if (hp < 0) parts.push(`HP ${hp}`);
   else if (hp > 0) parts.push(`HP +${hp}`);
   if (shield > 0) parts.push(`방어 +${shield}`);
@@ -175,7 +177,7 @@ export function previewMove(s: BoardSnapshot, to: number): MovePreview | null {
   if (!parts.length) parts.push(r.consumed.type === 'EMPTY' ? '이동' : '안전');
 
   let tone: PreviewTone = 'neutral';
-  if (r.outcome === 'VICTORY') tone = 'win';
+  if (won) tone = 'win';
   else if (hp < 0) tone = h1.hp <= 2 ? 'danger' : 'bad';
   else if (hp > 0 || shield > 0) tone = 'good';
   else if (gold > 0) tone = 'gold';

@@ -680,9 +680,18 @@ export class BoardRenderer {
     const p = a ? clamp01(a.t / MOVE_MS) : 1;
     const heroStats = a && a.t < IMPACT_MS ? a.prev.hero : view.hero;
 
+    if (this.room) this.drawRoomWalls(ctx);
     for (let i = 0; i < 9; i++) {
       const pos = cellPos(i);
       const t = view.terrain[i];
+      if (this.room) {
+        // 방 모드: 돌바닥 먼저, 지형은 그 위에 반투명하게
+        if (t !== 'pillar' && t !== 'pit') drawEmptySlot(ctx, pos.x, pos.y);
+        ctx.globalAlpha = t === 'pillar' || t === 'pit' ? 1 : 0.5;
+        this.drawTerrainFloor(ctx, i, t);
+        ctx.globalAlpha = 1;
+        continue;
+      }
       this.drawTerrainFloor(ctx, i, t);
       if (t !== 'pillar' && t !== 'pit') drawEmptySlot(ctx, pos.x, pos.y);
     }
@@ -896,6 +905,68 @@ export class BoardRenderer {
     }
 
     if (this.cutIn) this.drawCutIn(ctx, this.cutIn);
+  }
+
+  // ───────────────────────── 던전 원정: 방 벽 · 문 ─────────────────────────
+
+  /** null 이면 카드 보드, 값이 있으면 돌벽으로 둘러싼 방 (open = 아래 문 열림) */
+  room: { open: boolean; label: string; exitLabel: string } | null = null;
+
+  private drawRoomWalls(ctx: CanvasRenderingContext2D): void {
+    const r = this.room!;
+    const x0 = BOARD_X - 22;
+    const y0 = BOARD_Y - 22;
+    const w = BOARD_W + 44;
+    const h = BOARD_H + 44;
+    // 벽돌 테두리
+    ctx.fillStyle = '#140d09';
+    ctx.fillRect(x0 - 4, y0 - 4, w + 8, h + 8);
+    const bw = 28;
+    const bh = 14;
+    for (let yy = y0; yy < y0 + h; yy += bh) {
+      const row = Math.round((yy - y0) / bh);
+      const off = row % 2 ? bw / 2 : 0;
+      for (let xx = x0 - off; xx < x0 + w; xx += bw) {
+        const inner = yy >= BOARD_Y - 8 && yy < BOARD_Y + BOARD_H + 8 && xx + bw > BOARD_X - 8 && xx < BOARD_X + BOARD_W + 8;
+        if (inner) continue;
+        const k = ((row * 13 + Math.round(xx) * 7) >>> 0) % 3;
+        ctx.fillStyle = ['#3a3330', '#433b37', '#4b423d'][k];
+        const cx0 = Math.max(x0, xx);
+        const cx1 = Math.min(x0 + w, xx + bw);
+        ctx.fillRect(cx0 + 1, yy + 1, cx1 - cx0 - 2, Math.min(bh, y0 + h - yy) - 2);
+      }
+    }
+    // 바닥 가장자리 그림자
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.fillRect(BOARD_X - 8, BOARD_Y - 8, BOARD_W + 16, BOARD_H + 16);
+    // 벽 횃불
+    for (const tx of [BOARD_X + 40, BOARD_X + BOARD_W - 40]) {
+      const fl = 0.8 + 0.2 * Math.sin(this.time / 90 + tx);
+      const g = ctx.createRadialGradient(tx, y0 + 8, 2, tx, y0 + 8, 90 * fl);
+      g.addColorStop(0, 'rgba(255,170,60,0.45)');
+      g.addColorStop(1, 'rgba(255,140,40,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(tx - 90, y0 - 80, 180, 180);
+      if (hasPng('torch')) drawSpriteSized(ctx, 'torch', tx, y0 + 6, 30);
+    }
+    // 위: 들어온 문 / 아래: 나가는 문
+    const dx = BOARD_X + BOARD_W / 2 - 46;
+    this.door(ctx, dx, y0 - 6, 92, 26, true, r.label, '#a8a29e');
+    const open = r.open;
+    const pulse = 0.5 + 0.5 * Math.sin(this.time / 160);
+    this.door(ctx, dx, y0 + h - 20, 92, 26, open, r.exitLabel, open ? (pulse > 0.5 ? '#86efac' : '#4ade80') : '#fca5a5');
+  }
+
+  private door(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, open: boolean, label: string, col: string): void {
+    cutRect(ctx, x, y, w, h, '#140d09', 4);
+    cutRect(ctx, x + 3, y + 3, w - 6, h - 6, open ? '#0a0705' : '#5c381f', 3);
+    if (!open) {
+      ctx.fillStyle = '#3b2214';
+      for (let k = 1; k < 4; k++) ctx.fillRect(x + (k * w) / 4, y + 3, 3, h - 6);
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(x + w / 2 - 3, y + h / 2 - 3, 6, 6);
+    }
+    text(ctx, label, x + w / 2, y + h / 2 + 1, { size: 11, align: 'center', font: 'koBold', color: col, outlineW: 2 });
   }
 
   // ───────────────────────── v2.0 지형 ─────────────────────────

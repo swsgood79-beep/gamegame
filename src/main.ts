@@ -22,6 +22,12 @@ import { loadPngSprites } from './render/PixelSprites';
 import { UIManager, type UIActions, type UIContext } from './render/UIManager';
 import type { Dir } from './engine/Rules';
 import { CLEAR_ALL, isLegalMove, type StartOptions } from './engine/Rules';
+import {
+  afterRoom, applyEvent, applyReward, applyRest, buildRoom, buy, claimTreasure, descend, enterNode, eventFor, finishRoom, isCombat,
+  loadRun, newRun, openShop, openTreasure, reachable, rewardOptions, roomCleared, runScore, saveRun, type MapNode, type Reward, type RestChoice, type RunState,
+} from './engine/Run';
+import { FLOOR_THEMES, relicById } from './data/run';
+import { setCardStyle } from './render/CardArt';
 
 class App implements UIContext, UIActions {
   scene: UIContext['scene'] = 'LOADING';
@@ -42,6 +48,10 @@ class App implements UIContext, UIActions {
   private abyssRun: { seed: number; start: StartOptions; score: number } | null = null;
   meta: MetaProgress;
   actions: UIActions = this;
+  /** 로그라이크 던전 원정 */
+  run: RunState | null = null;
+  private runNode: MapNode | null = null;
+  private treasureLoot: { relic: string | null; gold: number } | null = null;
   private runClosed = false;
   private transition: { t: number; dur: number; mid: (() => void) | null } | null = null;
 
@@ -98,6 +108,7 @@ class App implements UIContext, UIActions {
     const params = new URLSearchParams(location.search);
     if (params.get('daily')) this.startDaily(params.get('daily') === 'today' ? this.today : params.get('daily')!);
     else if (params.get('stage')) this.startStage(parseInt(params.get('stage')!, 10) || 1);
+    else if (params.get('run')) this.startRun();
     else {
       this.scene = 'MENU';
       audio.playMusic('menu');
@@ -197,6 +208,10 @@ class App implements UIContext, UIActions {
       const consumed = this.ui.pointerUp(p.x, p.y);
       const st = this.swipeStart;
       this.swipeStart = null;
+      if (!consumed && this.scene === 'GAME' && this.mode === 'RUN' && !this.ui.modalOpen && p.y > BOARD_Y + BOARD_H + 2 && p.y < BOARD_Y + BOARD_H + 26 && Math.abs(p.x - W / 2) < 60) {
+        if (this.engine && roomCleared(this.engine.state)) this.exitRoom();
+        return;
+      }
       if (consumed || !st || !st.inBoard || this.scene !== 'GAME' || this.ui.modalOpen) return;
       const dx = p.x - st.x;
       const dy = p.y - st.y;
@@ -242,6 +257,11 @@ class App implements UIContext, UIActions {
 
   private tryDir(dir: Dir): void {
     if (!this.engine || this.inputLocked()) return;
+    // 원정: 정리된 방에서 아랫줄에서 아래로 → 다음 방
+    if (this.mode === 'RUN' && dir === 'down' && this.engine.phase === 'PLAYER_TURN' && this.engine.state.heroIndex >= 6 && roomCleared(this.engine.state)) {
+      this.exitRoom();
+      return;
+    }
     if (this.engine.phase === 'ANIMATING') {
       this.queuedDir = dir; // 연타 입력은 1개까지 버퍼링
       return;
@@ -400,8 +420,226 @@ class App implements UIContext, UIActions {
     this.startAbyssFloor(this.abyssFloor + 1);
   }
 
+  // ───────── 로그라이크: 던전 원정 ─────────
+  private roomOpened = false;
+
+  runReachable(): number[] {
+    return this.run ? reachable(this.run) : [];
+  }
+
+  savedRun(): RunState | null {
+    return this.run && !this.run.over ? this.run : loadRun();
+  }
+
+  private runSkin(): SkinDef {
+    const th = FLOOR_THEMES[(this.run?.depth ?? 1) - 1];
+    return { ...this.skin, id: `run${th.depth}`, table: [th.tint, th.tint, th.tint] };
+  }
+
+  startRun(): void {
+    const base = this.meta.stageStart();
+    this.run = newRun((Date.now() ^ (Math.random() * 0x7fffffff)) >>> 0, base);
+    this.save.data.runBest.runs += 1;
+    this.save.save();
+    saveRun(this.run);
+    this.ui.closeAll();
+    this.wipe(() => this.showMap(`지하 1층 · ${FLOOR_THEMES[0].name} — 첫 방을 고르세요`));
+  }
+
+  continueRun(): void {
+    const r = this.savedRun();
+    if (!r) return;
+    this.run = r;
+    this.ui.closeAll();
+    this.wipe(() => {
+      if (r.inside && r.at >= 0) this.enterRoom(r.nodes[r.at]);
+      else this.showMap('원정을 이어갑니다');
+    });
+  }
+
+  private showMap(msg?: string): void {
+    this.engine = null;
+    this.renderer.reset();
+    this.renderer.room = null;
+    setCardStyle('card');
+    this.mode = 'RUN';
+    this.scene = 'MAP';
+    audio.playMusic('dungeon');
+    if (msg) this.ui.toast(msg);
+  }
+
+  pickRoom(id: number): void {
+    const run = this.run;
+    if (!run || this.transition) return;
+    const node = enterNode(run, id);
+    if (!node) return;
+    saveRun(run);
+    if (isCombat(node.kind)) this.wipe(() => this.enterRoom(node));
+    else this.enterRoom(node);
+  }
+
+  /** 방 열기: 전투방은 3x3 방 화면, 나머지는 모달 */
+  private enterRoom(node: MapNode): void {
+    const run = this.run;
+    if (!run) return;
+    this.runNode = node;
+    this.mode = 'RUN';
+    if (!isCombat(node.kind)) {
+      this.scene = 'MAP';
+      if (node.kind === 'shop') {
+        openShop(run, node);
+        this.ui.openRunShop();
+      } else if (node.kind === 'rest') this.ui.openRunRest();
+      else if (node.kind === 'event') this.ui.openRunEvent(eventFor(run, node));
+      else if (node.kind === 'treasure') {
+        this.treasureLoot = openTreasure(run, node);
+        audio.play('coin');
+        this.ui.openRunTreasure(this.treasureLoot);
+      }
+      return;
+    }
+    this.scene = 'LOADING';
+    this.loadingText = node.kind === 'boss' ? '보스방 문을 여는 중' : '방을 살피는 중';
+    setTimeout(() => {
+      const t0 = performance.now();
+      const { state, attempts } = buildRoom(run, node);
+      console.info(`[room] depth=${run.depth} node=${node.id} ${node.kind} attempts=${attempts} ${Math.round(performance.now() - t0)}ms`);
+      this.engine = new GameEngine({ mode: 'RUN', stage: run.depth, dateYMD: this.dateYMD, deck: [], modifier: 'NONE', verified: true, initial: state });
+      this.roomOpened = false;
+      this.scene = 'GAME';
+      setCardStyle('room');
+      this.renderer.room = { open: false, label: '들어온 문', exitLabel: '다음 방' };
+      this.meta.markSeen(state.board);
+      this.renderer.dealIn();
+      const boss = state.board.find((c) => c.type === 'BOSS');
+      audio.playMusic(boss ? 'boss' : 'dungeon');
+      this.ui.toast(boss ? `보스 ${boss.name}!` : node.kind === 'elite' ? '정예 몬스터의 방!' : '적을 모두 쓰러뜨리면 문이 열린다');
+    }, 40);
+  }
+
+  exitRoom(): void {
+    const e = this.engine;
+    const run = this.run;
+    const node = this.runNode;
+    if (!e || !run || !node || this.mode !== 'RUN' || !roomCleared(e.state) || e.phase !== 'PLAYER_TURN' || this.ui.modalOpen) return;
+    const notes = finishRoom(run, e.state);
+    saveRun(run);
+    audio.play('whoosh');
+    if (notes.length) this.ui.toast(notes.join(' · '));
+    const opts = rewardOptions(run, node);
+    const big = node.kind === 'elite' || node.kind === 'boss';
+    if (!opts.length) {
+      this.runReward(null);
+      return;
+    }
+    this.ui.openRunReward(opts, node.kind === 'boss' ? '보스 격파!' : big ? '정예 처치!' : '방 정리!', big ? '유물을 하나 고르세요 (원정 내내 효과 유지)' : '보상을 하나 고르세요');
+  }
+
+  runReward(r: Reward | null): void {
+    const run = this.run;
+    if (!run) return;
+    if (r) {
+      applyReward(run, r);
+      audio.play(r.kind === 'relic' ? 'achievement' : 'coin');
+      if (r.kind === 'relic') this.ui.toast(`유물 획득: ${relicById(r.id).name}`);
+    }
+    this.runLeave();
+  }
+
+  runBuy(i: number): void {
+    const run = this.run;
+    const it = run?.shop?.items[i];
+    if (!run || !it) return;
+    if (buy(run, it)) {
+      audio.play('coin');
+      saveRun(run);
+    } else audio.play('denied');
+  }
+
+  runRest(c: RestChoice): void {
+    if (!this.run) return;
+    this.ui.toast(applyRest(this.run, c));
+    audio.play('heal');
+    this.runLeave();
+  }
+
+  runEvent(i: number): string {
+    const run = this.run;
+    const node = this.runNode;
+    if (!run || !node) return '';
+    const ev = eventFor(run, node);
+    const msg = applyEvent(run, node, ev.choices[i]);
+    saveRun(run);
+    audio.play('click');
+    if (run.hero.hp <= 0) {
+      setTimeout(() => this.endRun(), 300);
+    }
+    return msg;
+  }
+
+  runTreasure(): void {
+    if (!this.run || !this.treasureLoot) return;
+    claimTreasure(this.run, this.treasureLoot);
+    if (this.treasureLoot.relic) this.ui.toast(`유물 획득: ${relicById(this.treasureLoot.relic).name}`);
+    this.treasureLoot = null;
+    audio.play('achievement');
+    this.runLeave();
+  }
+
+  /** 방(또는 상점·휴식·이벤트)을 끝내고 지도 / 다음 층 / 완주 */
+  runLeave(): void {
+    const run = this.run;
+    const node = this.runNode;
+    if (!run || !node || run.over) return;
+    const next = afterRoom(run, node);
+    this.runNode = null;
+    if (next === 'win') {
+      this.endRun();
+      return;
+    }
+    if (next === 'descend') {
+      const healed = descend(run);
+      saveRun(run);
+      const th = FLOOR_THEMES[run.depth - 1];
+      this.wipe(() => this.showMap(`지하 ${run.depth}층 · ${th.name} (HP +${healed})`));
+      return;
+    }
+    saveRun(run);
+    if (this.scene === 'GAME') this.wipe(() => this.showMap());
+  }
+
+  /** 원정 종료 (사망·포기·완주): 기록 + 골드 적립 */
+  endRun(): void {
+    const run = this.run;
+    if (!run) return;
+    const e = this.engine;
+    if (!run.over) {
+      if (e && this.scene === 'GAME') {
+        run.gold = e.state.gold;
+        run.kills += e.state.monstersSlain;
+      }
+      run.over = 'dead';
+    }
+    const win = run.over === 'win';
+    const score = runScore(run);
+    const b = this.save.data.runBest;
+    const best = score > b.score;
+    if (best) b.score = score;
+    b.depth = Math.max(b.depth, run.depth);
+    b.rooms = Math.max(b.rooms, run.rooms);
+    if (win) b.wins += 1;
+    const banked = this.meta.finishRun({ win, mode: 'RUN', gold: run.gold, hp: run.hero.hp, maxHp: run.hero.maxHp, undoCount: e?.undoCount ?? 0, stage: run.depth });
+    for (const a of this.meta.checkAchievements()) this.ui.achievement(a);
+    saveRun(null);
+    this.ui.closeAll();
+    audio.stopMusic(false);
+    audio.play(win ? 'victory' : 'gameover');
+    if (win) this.renderer.celebrate();
+    this.ui.openRunEnd(win, score, best, banked);
+  }
+
   retry(): void {
-    if (!this.engine) return;
+    if (!this.engine || this.mode === 'RUN') return;
     const cfg = this.engine.config;
     this.ui.closeAll();
     this.closeRun(false);
@@ -419,8 +657,12 @@ class App implements UIContext, UIActions {
   goMenu(): void {
     this.ui.closeAll();
     this.closeRun(false);
+    if (this.run && !this.run.over) saveRun(this.run);
     this.wipe(() => {
       this.renderer.reset();
+      this.renderer.room = null;
+      setCardStyle('card');
+      this.engine = null;
       this.scene = 'MENU';
       audio.playMusic('menu');
     });
@@ -445,7 +687,7 @@ class App implements UIContext, UIActions {
   /** 판이 끝나거나 중도 이탈할 때 골드 적립 + 업적 체크 (판당 1회) */
   private closeRun(win: boolean): void {
     const e = this.engine;
-    if (!e || this.runClosed || this.scene !== 'GAME') return;
+    if (!e || this.runClosed || this.scene !== 'GAME' || this.mode === 'RUN') return;
     if (!win && e.state.turn === 0) return;
     this.runClosed = true;
     const s = e.state;
@@ -533,6 +775,18 @@ class App implements UIContext, UIActions {
     const e = this.engine;
     if (!e) return;
     const phase = e.finishTurn();
+    if (this.mode === 'RUN' && phase === 'VICTORY') {
+      // 방 정리: 계속 걸어 다니며 남은 아이템을 챙기고, 아래 문으로 나간다
+      e.phase = 'PLAYER_TURN';
+      if (!this.roomOpened) {
+        this.roomOpened = true;
+        audio.play('victory');
+        this.renderer.burst(W / 2, BOARD_Y + BOARD_H, ['#facc15', '#86efac', '#22c55e'], 40, 0.4);
+        this.ui.toast(this.runNode?.kind === 'boss' ? '보스 격파! 아래 문이 열렸다 ▼' : '방 정리! 아래 문이 열렸다 ▼');
+      }
+      if (this.queuedDir) this.flushQueued();
+      return;
+    }
     if (phase === 'GAME_OVER') {
       audio.play('gameover');
       audio.stopMusic(false);
@@ -541,6 +795,7 @@ class App implements UIContext, UIActions {
       if (this.mode === 'ABYSS' && this.abyssRun) this.meta.recordAbyss(this.abyssFloor - 1, this.abyssRun.score + e.score);
       this.renderer.shake(10);
       setTimeout(() => e === this.engine && e.phase === 'GAME_OVER' && this.ui.openResult(false), 650);
+      return;
     } else if (phase === 'VICTORY') {
       const score = e.score;
       this.lastScoreWasBest = score > this.save.data.bestScore;
@@ -593,7 +848,9 @@ class App implements UIContext, UIActions {
     c.imageSmoothingEnabled = false;
     c.fillStyle = '#1a0f08';
     c.fillRect(0, 0, W, H);
-    this.renderer.drawTable(c, this.skin);
+    const inRun = this.mode === 'RUN' && (this.scene === 'GAME' || this.scene === 'MAP');
+    this.renderer.drawTable(c, inRun ? this.runSkin() : this.skin);
+    if (this.renderer.room && this.engine) this.renderer.room.open = this.mode === 'RUN' && roomCleared(this.engine.state);
 
     this.ui.beginFrame();
     if (this.scene === 'GAME' && this.engine) {

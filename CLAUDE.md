@@ -76,3 +76,14 @@ npx cap add android   # 또는 ios (Android SDK / Xcode 필요)
 npx @capacitor/assets generate --iconBackgroundColor '#2e1b0f' --splashBackgroundColor '#0e070f'   # resources/ 로 아이콘·스플래시 생성
 npx cap sync
 ```
+
+## v3.0 던전 원정 (로그라이크)
+- 메뉴 첫 버튼. 데이터 `src/data/run.ts`(층 테마 4종·방 종류·유물 14종·이벤트 7종), 로직 `src/engine/Run.ts`(순수 함수, `RunState`는 JSON 저장 가능).
+- 층마다 갈림길 지도 `generateFloor`: 6줄×2~3방 + 보스방. 줄별 방 종류 표(3번째 줄 보물, 마지막 줄 휴식 보장). 앞 2줄까지만 보이고 나머지는 안개. 지나간 줄로는 못 돌아감.
+- 전투방(fight/elite/boss) = 3x3 고정 배치, `deck: []`, 목표 clear_all → 마지막 적을 잡으면 applyMove가 VICTORY. App은 RUN 모드에서 VICTORY를 받으면 `PLAYER_TURN`으로 되돌려 계속 걷게 하고, 아래 문(콘솔 '다음 방', 배너 탭, 아랫줄에서 아래 스와이프)으로 나간다.
+- `buildRoom`: 지금 용사 상태로 솔버 검증(클리어 + HP 유지), 실패하면 무기·포션 추가 → 그래도 안 되면 몬스터 약화. 같은 시드·같은 상태면 같은 방(이어하기 시 재현).
+- 상태 이어짐: HP·최대 HP·무기·방어막·열쇠·골드·유물. 중독 등 턴 효과는 방을 나가면 해제. 유물 효과는 `roomHero`(입장 시)·`runBonus`·`finishRoom`(정리 시)·`addRelic`(즉시)에서만 처리(Rules 변경 없음).
+- 보상: 전투 3택(클로버 4택), 정예·보스 유물 3택. 보스 후 다음 층(HP 절반 회복), 4층 보스(화염룡) = 완주. 사망 → 원정 종료(부활/UNDO 광고는 방 단위).
+- 렌더: `setCardStyle('room')` → 카드 프레임 없이 돌바닥 위 일러스트 + 배지, `renderer.room`이 돌벽·횃불·위/아래 문을 그린다. 지도 화면은 `scene 'MAP'`(`UIManager.drawRunMap`).
+- 저장: 방과 방 사이 `localStorage grid9_dungeon_run_v1`(`saveRun/loadRun`), 기록 `save.runBest`. 직업·대장간은 원정에도 적용.
+- 디버그: `?run=1` 바로 원정 시작. 테스트 `tests/run.test.ts`(지도 연결성, 솔버 자동 플레이 5시드 완주).

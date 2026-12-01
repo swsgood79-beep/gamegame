@@ -11,6 +11,7 @@ export interface GameConfig {
   modifier: ModifierId;
   verified: boolean;
   start?: StartOptions; // 스테이지 모드 직업/대장간 보너스
+  initial?: BoardSnapshot; // 던전 원정: 미리 만든 방 배치
 }
 
 function cloneSnapshot(s: BoardSnapshot): BoardSnapshot {
@@ -32,7 +33,7 @@ export class GameEngine {
 
   constructor(config: GameConfig) {
     this.config = config;
-    this.state = createInitialState(config.deck, config.modifier, config.start ?? HERO_MAX_HP);
+    this.state = config.initial ?? createInitialState(config.deck, config.modifier, config.start ?? HERO_MAX_HP);
   }
 
   get score(): number {

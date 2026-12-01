@@ -27,6 +27,7 @@ function defaults(): SaveData {
     bestiary: {},
     stats: { kills: 0, bossKills: 0, mimicKills: 0, clears: 0, runs: 0 },
     campaign: { stars: {}, unlockedCards: BASE_BAG_CARDS.slice(), presets: defaultPresets(), activePreset: 0, claimed: [], abyssBest: { floor: 0, score: 0 } },
+    runBest: { depth: 0, rooms: 0, score: 0, wins: 0, runs: 0 },
     perks: { noAdsUnlimitedUndo: false, retroSkinBundle: false, archivePass: false },
   };
 }
@@ -41,7 +42,7 @@ export class SaveManager {
       const raw = localStorage.getItem(KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<SaveData>;
-        this.data = { ...defaults(), ...parsed, perks: { ...defaults().perks, ...(parsed.perks ?? {}) }, stats: { ...defaults().stats, ...(parsed.stats ?? {}) }, campaign: { ...defaults().campaign, ...(parsed.campaign ?? {}) } };
+        this.data = { ...defaults(), ...parsed, perks: { ...defaults().perks, ...(parsed.perks ?? {}) }, stats: { ...defaults().stats, ...(parsed.stats ?? {}) }, campaign: { ...defaults().campaign, ...(parsed.campaign ?? {}) }, runBest: { ...defaults().runBest, ...(parsed.runBest ?? {}) } };
       }
     } catch {
       /* 저장소 접근 불가(사생활 보호 모드 등) — 기본값으로 진행 */
@@ -99,7 +100,7 @@ export class SaveManager {
 
 export interface RunSummary {
   win: boolean;
-  mode: 'DAILY' | 'STAGE' | 'ABYSS';
+  mode: 'DAILY' | 'STAGE' | 'ABYSS' | 'RUN';
   gold: number;
   hp: number;
   maxHp: number;

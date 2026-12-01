@@ -99,7 +99,7 @@ export interface BoardSnapshot {
 
 export type GamePhase = 'PLAYER_TURN' | 'ANIMATING' | 'GAME_OVER' | 'VICTORY';
 
-export type GameMode = 'STAGE' | 'DAILY' | 'ABYSS';
+export type GameMode = 'STAGE' | 'DAILY' | 'ABYSS' | 'RUN';
 
 export interface SaveData {
   bestScore: number;
@@ -126,6 +126,8 @@ export interface SaveData {
     claimed: string[]; // 받은 챕터 별 보상 ('1:5' 형식)
     abyssBest: { floor: number; score: number };
   };
+  /** 로그라이크 던전 원정 기록 */
+  runBest: { depth: number; rooms: number; score: number; wins: number; runs: number };
   perks: {
     noAdsUnlimitedUndo: boolean;
     retroSkinBundle: boolean;

@@ -7,6 +7,44 @@ import { drawPngFill, drawSprite, drawSpriteCentered, drawSpriteSized, hasPng } 
 export const CARD_W = 152;
 export const CARD_H = 182;
 
+/**
+ * 'card' = 카드 프레임 (데일리·캠페인), 'room' = 던전 원정의 방 바닥 위에 선 모습 (프레임 없음)
+ */
+export type CardStyle = 'card' | 'room';
+let cardStyle: CardStyle = 'card';
+export function setCardStyle(s: CardStyle): void {
+  cardStyle = s;
+}
+export function getCardStyle(): CardStyle {
+  return cardStyle;
+}
+
+/** 방 바닥 돌 타일 (위치 기반 고정 무늬) */
+function stoneFloor(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): void {
+  ctx.fillStyle = '#1a1310';
+  ctx.fillRect(x, y, w, h);
+  const cols = ['#4a423c', '#544b44', '#5d544c', '#463e38'];
+  const bw = w / 4;
+  const bh = h / 5;
+  for (let r = 0; r < 5; r++) {
+    const off = r % 2 ? bw / 2 : 0;
+    for (let k = -1; k < 4; k++) {
+      const bx = x + off + k * bw;
+      const x0 = Math.max(x, bx);
+      const x1 = Math.min(x + w, bx + bw);
+      if (x1 - x0 < 4) continue;
+      const hsh = (Math.floor(x * 7 + y * 3 + r * 31 + k * 17) >>> 0) % 4;
+      ctx.fillStyle = cols[hsh];
+      ctx.fillRect(Math.round(x0 + 2), Math.round(y + r * bh + 2), Math.round(x1 - x0 - 4), Math.round(bh - 4));
+      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      ctx.fillRect(Math.round(x0 + 2), Math.round(y + r * bh + 2), Math.round(x1 - x0 - 4), 2);
+    }
+  }
+  // 가장자리 어둡게 (방 조명)
+  ctx.fillStyle = 'rgba(0,0,0,0.18)';
+  ctx.fillRect(x, y + h - 8, w, 8);
+}
+
 export interface CardDrawOpts {
   hero?: HeroStats;
   effValue?: number;
@@ -49,6 +87,24 @@ export function drawCardFace(ctx: CanvasRenderingContext2D, card: Card, x: numbe
     ? { border: '#8a5a5a', light: '#b38686', dark: '#5a3434', inner: '#3b2a28' }
     : TYPE_COLOR[card.type];
 
+  const room = cardStyle === 'room';
+  const ax = x + 11;
+  const ay = y + 38;
+  const aw = w - 22;
+  const ah = h - 50;
+  if (room) {
+    // 방 바닥 위에 선 실루엣 그림자
+    ctx.fillStyle = 'rgba(0,0,0,0.42)';
+    ctx.beginPath();
+    ctx.ellipse(x + w / 2, y + h - 32, 44, 9, 0, 0, Math.PI * 2);
+    ctx.fill();
+    if (card.elite || card.type === 'BOSS') {
+      ctx.fillStyle = card.type === 'BOSS' ? 'rgba(225,29,72,0.28)' : 'rgba(250,204,21,0.25)';
+      ctx.beginPath();
+      ctx.ellipse(x + w / 2, y + h - 32, 60, 14, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else {
   // 그림자
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
   ctx.fillRect(x + 6, y + 8, w, h);
@@ -65,28 +121,30 @@ export function drawCardFace(ctx: CanvasRenderingContext2D, card: Card, x: numbe
   text(ctx, title, x + w / 2, y + 22, { size: title.length > 7 ? 11 : 13, color: '#ffffff', font: 'en', align: 'center', outlineW: 3 });
 
   // 아트 패널
-  const ax = x + 11;
-  const ay = y + 38;
-  const aw = w - 22;
-  const ah = h - 50;
   cutRect(ctx, ax - 2, ay - 2, aw + 4, ah + 4, OUTLINE, 3);
   artBackground(ctx, ax, ay, aw, ah, col.inner);
+  }
 
   const cx = x + w / 2;
-  if (card.type === 'HERO') {
+  if (card.type === 'HERO' && !room) {
     // 용사 바닥 그림자 + 스프라이트
     ctx.fillStyle = 'rgba(0,0,0,0.18)';
     ctx.fillRect(cx - 30, ay + 96, 60, 6);
   }
   const sprite = card.type === 'HERO' && o.heroSprite ? o.heroSprite : heroSprite(card);
   const sScale = card.type === 'BOSS' ? 6 : 5;
-  if (hasPng(sprite)) {
+  if (room && hasPng(sprite)) {
+    // 방 모드: 더 크게, 바닥선(y+h-32)에 발을 딛고 선다
+    drawSpriteSized(ctx, sprite, cx, y + h - 32 - 60, 120);
+  } else if (room) drawSpriteCentered(ctx, sprite, cx, y + h - 32 - 50, sScale + 1);
+  else if (hasPng(sprite)) {
     // 일러스트: 아트 패널(약 130x132)을 꽉 채우되 이름 줄은 비워 둔다
     // 모든 카드가 같은 바닥선(ay+110)·같은 기준 키(94px)를 공유 → 몬스터/용사 크기 비율 일치
     drawSpriteSized(ctx, sprite, cx, ay + 110 - 47, 94);
   } else drawSpriteCentered(ctx, sprite, cx, ay + 50, sScale);
   if (card.locked && !hasPng(sprite)) drawSpriteCentered(ctx, 'lock', cx, ay + 64, 3);
-  if (card.elite) {
+  if (card.elite && room) drawSpriteCentered(ctx, 'elite_star', ax + 8, ay - 10, 3);
+  else if (card.elite) {
     // 정예: 금색 별 + 금빛 테두리
     ctx.strokeStyle = '#facc15';
     ctx.lineWidth = 3;
@@ -113,7 +171,10 @@ export function drawCardFace(ctx: CanvasRenderingContext2D, card: Card, x: numbe
   }
 
   // 이름
-  if (card.name && card.type !== 'HERO') {
+  if (card.name && card.type !== 'HERO' && room) {
+    const nm = card.type === 'WEAPON' ? `${card.name} 내구${card.durability ?? 1}` : card.name;
+    text(ctx, nm, x + 8, y + h - 12, { size: 12, color: '#fff7e6', font: 'koBold', align: 'left', outlineW: 3, maxWidth: 100 });
+  } else if (card.name && card.type !== 'HERO') {
     text(ctx, card.name, ax + 5, ay + ah - 12, { size: 14, color: '#ffffff', font: 'koBold', align: 'left', outlineW: 3, maxWidth: 80 });
   }
 
@@ -196,7 +257,7 @@ export function drawCardFace(ctx: CanvasRenderingContext2D, card: Card, x: numbe
       break;
     case 'WEAPON': {
       badge(ctx, 'claw_steel', String(card.value), bx, by);
-      const dur = card.durability ?? 1;
+      const dur = room ? 0 : card.durability ?? 1;
       for (let i = 0; i < Math.min(dur, 5); i++) {
         ctx.fillStyle = OUTLINE;
         ctx.fillRect(ax + 4 + i * 9, ay + 4, 8, 8);
@@ -211,6 +272,15 @@ export function drawCardFace(ctx: CanvasRenderingContext2D, card: Card, x: numbe
       break;
   }
 
+  if (room) {
+    if (o.flash && o.flash > 0) {
+      ctx.globalAlpha = Math.min(1, o.flash) * 0.35;
+      ctx.fillStyle = o.flashColor ?? '#ffffff';
+      ctx.fillRect(x + 6, y + 6, w - 12, h - 12);
+      ctx.globalAlpha = 1;
+    }
+    return;
+  }
   if (o.dim) {
     ctx.fillStyle = 'rgba(20,13,9,0.45)';
     cutRect(ctx, x, y, w, h, 'rgba(20,13,9,0.45)', 6);
@@ -255,6 +325,10 @@ export function drawCardBack(ctx: CanvasRenderingContext2D, skin: SkinDef, x: nu
 
 /** 빈 칸 슬롯 (보드 바닥) */
 export function drawEmptySlot(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+  if (cardStyle === 'room') {
+    stoneFloor(ctx, x - 6, y - 6, CARD_W + 12, CARD_H + 12);
+    return;
+  }
   ctx.fillStyle = 'rgba(20,13,9,0.35)';
   cutRect(ctx, x, y, CARD_W, CARD_H, 'rgba(20,13,9,0.35)', 6);
   ctx.fillStyle = 'rgba(255,220,160,0.08)';
