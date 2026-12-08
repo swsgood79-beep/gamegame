@@ -807,8 +807,8 @@ func _build_visuals() -> void:
 	leader_marker.visible = false
 
 
-## 오리지널 장난감 피규어(2.2등신): 큰 둥근 정육면체 머리 + 인쇄 얼굴, 통 모양 몸통에 감싼 옷 인쇄,
-## 짧고 둥근 팔다리, 벙어리장갑 주먹. 머리 돌기·노란 피부·사다리꼴 몸통은 쓰지 않는다. -Z가 앞.
+## 오리지널 장난감 피규어(약 3.5등신 피규어 비율): 작은 둥근 정육면체 머리(돌기 없음) + 인쇄 얼굴,
+## 긴 통 몸통에 감싼 옷 인쇄, 긴 팔다리, 둥근 주먹. 노란 피부·사다리꼴 몸통·원통 머리는 쓰지 않는다. -Z가 앞.
 func _build_voxel_body() -> void:
 	var outfit := _plastic(data.outfit_color, true)
 	var skin := _plastic(CHIBI_SKIN, true)
@@ -826,38 +826,38 @@ func _build_voxel_body() -> void:
 	_leg_l = _chibi_leg(-1.0, pants, shoe)
 	_leg_r = _chibi_leg(1.0, pants, shoe)
 
-	# 통 몸통 + 저고리 자락 + 앞을 감싸는 옷 인쇄
-	_mesh(_body_root, _cyl_mesh(0.26, 0.4, 32), outfit, Vector3(0.0, 0.57, 0.0), "BodyMesh")
-	_mesh(_body_root, _cyl_mesh(0.31, 0.12, 32, 0.26), outfit, Vector3(0.0, 0.36, 0.0))
+	# 저고리 자락 + 통 몸통 + 앞을 감싸는 옷 인쇄
+	_mesh(_body_root, _cyl_mesh(0.32, 0.14, 32, 0.28), outfit, Vector3(0.0, 0.6, 0.0))
+	_mesh(_body_root, _cyl_mesh(0.28, 0.5, 32), outfit, Vector3(0.0, 0.86, 0.0), "BodyMesh")
 	var wrap_m := _plastic(Color.WHITE, true)
 	wrap_m.albedo_texture = PixelTex.toy_torso(data.outfit_color, data.trim_color, style)
-	wrap_m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var wrap := _mesh(_body_root, _arc_mesh(0.263, 0.4, 2.3, 20), wrap_m, Vector3(0.0, 0.57, 0.0))
+	var wrap := _mesh(_body_root, _arc_mesh(0.283, 0.5, 2.3, 20), wrap_m, Vector3(0.0, 0.86, 0.0))
 	wrap.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	_arm_l = _chibi_arm(-1.0, outfit, skin)
 	_arm_r = _chibi_arm(1.0, outfit, skin)
 
-	# 큰 둥근 정육면체 머리 + 인쇄 얼굴 + 머리카락
+	# 목 + 둥근 정육면체 머리 + 인쇄 얼굴 + 머리카락
+	_mesh(_body_root, _cyl_mesh(0.1, 0.06, 16), skin, Vector3(0.0, 1.14, 0.0))
 	var head := Node3D.new()
 	head.name = "HeadMesh"
-	head.position.y = 1.13
+	head.position.y = 1.38
 	_body_root.add_child(head)
-	_mesh(head, _rbox(Vector3(0.72, 0.68, 0.66), 0.12), skin, Vector3.ZERO)
+	_mesh(head, _rbox(Vector3(0.5, 0.44, 0.46), 0.1), skin, Vector3.ZERO)
 	var face_q := QuadMesh.new()
-	face_q.size = Vector2(0.5, 0.5)
+	face_q.size = Vector2(0.36, 0.36)
 	var face_m := StandardMaterial3D.new()
 	face_m.albedo_texture = PixelTex.chibi_face(angry)
 	face_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	face_m.roughness = 0.4
-	var face := _mesh(head, face_q, face_m, Vector3(0.0, -0.04, -0.332))
+	var face := _mesh(head, face_q, face_m, Vector3(0.0, -0.02, -0.232))
 	face.rotation.y = PI
 	face.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_mesh(head, _rbox(Vector3(0.78, 0.2, 0.72), 0.08), hair, Vector3(0.0, 0.3, 0.01))
-	_mesh(head, _rbox(Vector3(0.78, 0.52, 0.2), 0.08), hair, Vector3(0.0, 0.06, 0.27))
-	_mesh(head, _rbox(Vector3(0.2, 0.36, 0.6), 0.08), hair, Vector3(0.33, 0.12, 0.04))
-	_mesh(head, _rbox(Vector3(0.2, 0.36, 0.6), 0.08), hair, Vector3(-0.33, 0.12, 0.04))
-	_mesh(head, _rbox(Vector3(0.4, 0.12, 0.1), 0.04), hair, Vector3(-0.14, 0.22, -0.31))  # 앞머리
+	_mesh(head, _rbox(Vector3(0.56, 0.14, 0.52), 0.06), hair, Vector3(0.0, 0.21, 0.01))
+	_mesh(head, _rbox(Vector3(0.56, 0.36, 0.14), 0.06), hair, Vector3(0.0, 0.04, 0.2))
+	_mesh(head, _rbox(Vector3(0.14, 0.26, 0.44), 0.06), hair, Vector3(0.24, 0.08, 0.03))
+	_mesh(head, _rbox(Vector3(0.14, 0.26, 0.44), 0.06), hair, Vector3(-0.24, 0.08, 0.03))
+	_mesh(head, _rbox(Vector3(0.3, 0.09, 0.07), 0.03), hair, Vector3(-0.1, 0.16, -0.22))  # 앞머리
 
 	var crest := Node3D.new()
 	crest.name = "CrestMesh"
@@ -866,53 +866,53 @@ func _build_voxel_body() -> void:
 	match data.headgear:
 		"gat":
 			var gat := _plastic(Color(0.08, 0.08, 0.09))
-			_mesh(crest, _cyl_mesh(0.58, 0.03, 40), gat, Vector3(0.0, 0.42, 0.0))
-			_mesh(crest, _cyl_mesh(0.22, 0.28, 28, 0.19), gat, Vector3(0.0, 0.56, 0.0))
-			_mesh(crest, _cyl_mesh(0.225, 0.05, 28), trim, Vector3(0.0, 0.45, 0.0))
+			_mesh(crest, _cyl_mesh(0.44, 0.03, 40), gat, Vector3(0.0, 0.3, 0.0))
+			_mesh(crest, _cyl_mesh(0.17, 0.22, 28, 0.15), gat, Vector3(0.0, 0.41, 0.0))
+			_mesh(crest, _cyl_mesh(0.175, 0.04, 28), trim, Vector3(0.0, 0.32, 0.0))
 		"helmet":
 			var metal := _plastic(data.trim_color.lerp(Color(0.65, 0.65, 0.7), 0.5))
 			metal.metallic = 0.4
-			_mesh(crest, _rbox(Vector3(0.84, 0.26, 0.78), 0.1), metal, Vector3(0.0, 0.36, 0.0))
-			_mesh(crest, _rbox(Vector3(0.9, 0.06, 0.84), 0.03), metal, Vector3(0.0, 0.24, 0.0))
-			_part(crest, Vector3(0.07, 0.26, 0.34), aura_m, Vector3(0.0, 0.6, 0.0))
+			_mesh(crest, _rbox(Vector3(0.62, 0.2, 0.58), 0.08), metal, Vector3(0.0, 0.25, 0.0))
+			_mesh(crest, _rbox(Vector3(0.66, 0.05, 0.62), 0.02), metal, Vector3(0.0, 0.16, 0.0))
+			_part(crest, Vector3(0.06, 0.2, 0.26), aura_m, Vector3(0.0, 0.43, 0.0))
 		"gwanmo":
-			_mesh(crest, _rbox(Vector3(0.48, 0.3, 0.44), 0.05), trim, Vector3(0.0, 0.52, 0.05))
-			_part(crest, Vector3(0.34, 0.07, 0.04), trim, Vector3(0.42, 0.52, 0.2))
-			_part(crest, Vector3(0.34, 0.07, 0.04), trim, Vector3(-0.42, 0.52, 0.2))
+			_mesh(crest, _rbox(Vector3(0.36, 0.24, 0.34), 0.04), trim, Vector3(0.0, 0.37, 0.04))
+			_part(crest, Vector3(0.26, 0.06, 0.03), trim, Vector3(0.31, 0.37, 0.15))
+			_part(crest, Vector3(0.26, 0.06, 0.03), trim, Vector3(-0.31, 0.37, 0.15))
 		"topknot":
 			var bun := SphereMesh.new()
-			bun.radius = 0.14
-			bun.height = 0.28
-			_mesh(crest, bun, hair, Vector3(0.0, 0.5, 0.06))
-			_mesh(crest, _cyl_mesh(0.13, 0.05, 20), trim, Vector3(0.0, 0.42, 0.06))
-			_part(crest, Vector3(0.5, 0.04, 0.04), aura_m, Vector3(0.0, 0.5, 0.06))
+			bun.radius = 0.11
+			bun.height = 0.22
+			_mesh(crest, bun, hair, Vector3(0.0, 0.36, 0.05))
+			_mesh(crest, _cyl_mesh(0.1, 0.04, 20), trim, Vector3(0.0, 0.3, 0.05))
+			_part(crest, Vector3(0.38, 0.035, 0.035), aura_m, Vector3(0.0, 0.36, 0.05))
 
 
 func _chibi_leg(side: float, pants: Material, shoe: Material) -> Node3D:
 	var p := Node3D.new()
-	p.position = Vector3(side * 0.13, 0.34, 0.0)
+	p.position = Vector3(side * 0.14, 0.56, 0.0)
 	_body_root.add_child(p)
 	var cap := CapsuleMesh.new()
-	cap.radius = 0.1
-	cap.height = 0.36
-	_mesh(p, cap, pants, Vector3(0.0, -0.14, 0.0))
-	_mesh(p, _rbox(Vector3(0.22, 0.11, 0.3), 0.05), shoe, Vector3(0.0, -0.29, -0.03))
+	cap.radius = 0.12
+	cap.height = 0.5
+	_mesh(p, cap, pants, Vector3(0.0, -0.25, 0.0))
+	_mesh(p, _rbox(Vector3(0.26, 0.1, 0.34), 0.04), shoe, Vector3(0.0, -0.5, -0.04))
 	return p
 
 
 func _chibi_arm(side: float, sleeve: Material, hand_m: Material) -> Node3D:
 	var p := Node3D.new()
-	p.position = Vector3(side * 0.3, 0.72, 0.0)
-	p.rotation.z = side * 0.18
+	p.position = Vector3(side * 0.33, 1.04, 0.0)
+	p.rotation.z = side * 0.12
 	_body_root.add_child(p)
 	var cap := CapsuleMesh.new()
-	cap.radius = 0.075
-	cap.height = 0.35
-	_mesh(p, cap, sleeve, Vector3(0.0, -0.14, 0.0))
+	cap.radius = 0.085
+	cap.height = 0.46
+	_mesh(p, cap, sleeve, Vector3(0.0, -0.2, 0.0))
 	var fist := SphereMesh.new()
-	fist.radius = 0.095
-	fist.height = 0.19
-	_mesh(p, fist, hand_m, Vector3(0.0, -0.33, -0.01))
+	fist.radius = 0.1
+	fist.height = 0.2
+	_mesh(p, fist, hand_m, Vector3(0.0, -0.45, -0.01))
 	return p
 
 
@@ -1015,7 +1015,7 @@ static func _arc_mesh(r: float, h: float, arc: float, segs: int) -> ArrayMesh:
 func _build_weapon() -> Node3D:
 	var pivot := Node3D.new()
 	pivot.name = "WeaponNode"
-	pivot.position = Vector3(0.38, 0.42, -0.12)
+	pivot.position = Vector3(0.4, 0.62, -0.14)
 	var blade := _mat(Color(0.85, 0.87, 0.9), 0.25)
 	blade.metallic = 0.7
 	blade.emission_enabled = true
@@ -1025,7 +1025,7 @@ func _build_weapon() -> Node3D:
 	var wood_m := _mat(Color(0.45, 0.28, 0.15))
 	match data.weapon_kind:
 		"spear":
-			pivot.position = Vector3(0.38, 0.5, 0.3)
+			pivot.position = Vector3(0.4, 0.7, 0.3)
 			_part(pivot, Vector3(0.07, 0.07, 2.6), wood_m, Vector3(0.0, 0.0, -0.9))
 			var tip := _part(pivot, Vector3(0.2, 0.04, 0.2), blade, Vector3(0.0, 0.0, -2.28))
 			tip.rotation.y = PI * 0.25
