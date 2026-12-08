@@ -478,11 +478,14 @@ func _update_leader() -> void:
 
 func sorted_fighters() -> Array[Brawler]:
 	var arr: Array[Brawler] = fighters.duplicate()
-	arr.sort_custom(func(a: Brawler, b: Brawler) -> bool:
-		if a.score != b.score:
-			return a.score > b.score
-		return a.ko_count > b.ko_count)
+	arr.sort_custom(_rank_before)
 	return arr
+
+
+static func _rank_before(a: Brawler, b: Brawler) -> bool:
+	if a.score != b.score:
+		return a.score > b.score
+	return a.ko_count > b.ko_count
 
 
 # ---------------------------------------------------------------------------
