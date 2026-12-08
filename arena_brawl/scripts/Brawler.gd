@@ -810,7 +810,7 @@ func _build_visuals() -> void:
 	leader_marker.visible = false
 
 
-## 오리지널 장난감 피규어(약 3.5등신): 작은 둥근 정육면체 머리(돌기 없음) + 점 눈 인쇄 얼굴,
+## 오리지널 장난감 피규어(약 3.5등신): 작은 동그란 머리(돌기 없음) + 점 눈 인쇄 얼굴,
 ## 긴 통 몸통에 감싼 옷 인쇄, 엉덩이 블록 + 무릎 없는 네모 다리, 팔꿈치 없는 팔, 둥근 주먹, 반짝이는 광택. 노란 피부·사다리꼴 몸통·원통 머리는 쓰지 않는다. -Z가 앞.
 func _build_voxel_body() -> void:
 	var outfit := _plastic(data.outfit_color, true)
@@ -847,21 +847,28 @@ func _build_voxel_body() -> void:
 	head.name = "HeadMesh"
 	head.position.y = 1.38
 	_body_root.add_child(head)
-	_mesh(head, _rbox(Vector3(0.5, 0.44, 0.46), 0.1), skin, Vector3.ZERO)
+	var skull := SphereMesh.new()
+	skull.radius = 0.26
+	skull.height = 0.52
+	var skull_i := _mesh(head, skull, skin, Vector3.ZERO)
+	skull_i.scale = Vector3(1.0, 0.95, 0.96)
 	var face_q := QuadMesh.new()
 	face_q.size = Vector2(0.46, 0.23)
 	var face_m := StandardMaterial3D.new()
 	face_m.albedo_texture = PixelTex.toy_face(angry)
 	face_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	face_m.roughness = 0.4
-	var face := _mesh(head, face_q, face_m, Vector3(0.0, -0.02, -0.232))
+	var face := _mesh(head, face_q, face_m, Vector3(0.0, -0.02, -0.256))
 	face.rotation.y = PI
 	face.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_mesh(head, _rbox(Vector3(0.56, 0.14, 0.52), 0.06), hair, Vector3(0.0, 0.21, 0.01))
-	_mesh(head, _rbox(Vector3(0.56, 0.36, 0.14), 0.06), hair, Vector3(0.0, 0.04, 0.2))
-	_mesh(head, _rbox(Vector3(0.14, 0.26, 0.44), 0.06), hair, Vector3(0.24, 0.08, 0.03))
-	_mesh(head, _rbox(Vector3(0.14, 0.26, 0.44), 0.06), hair, Vector3(-0.24, 0.08, 0.03))
-	_mesh(head, _rbox(Vector3(0.3, 0.09, 0.07), 0.03), hair, Vector3(-0.1, 0.16, -0.22))  # 앞머리
+	# 머리카락: 앞이 들린 반구 모자 + 뒷머리
+	var cap := SphereMesh.new()
+	cap.radius = 0.275
+	cap.height = 0.275
+	cap.is_hemisphere = true
+	var cap_i := _mesh(head, cap, hair, Vector3(0.0, 0.04, 0.02))
+	cap_i.rotation.x = 0.35
+	_mesh(head, _rbox(Vector3(0.44, 0.3, 0.16), 0.07), hair, Vector3(0.0, -0.03, 0.17))
 
 	var crest := Node3D.new()
 	crest.name = "CrestMesh"
