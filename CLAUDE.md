@@ -87,3 +87,6 @@ npx cap sync
 - 렌더: `setCardStyle('room')` → 카드 프레임 없이 돌바닥 위 일러스트 + 배지, `renderer.room`이 돌벽·횃불·위/아래 문을 그린다. 지도 화면은 `scene 'MAP'`(`UIManager.drawRunMap`).
 - 저장: 방과 방 사이 `localStorage grid9_dungeon_run_v1`(`saveRun/loadRun`), 기록 `save.runBest`. 직업·대장간은 원정에도 적용.
 - 디버그: `?run=1` 바로 원정 시작. 테스트 `tests/run.test.ts`(지도 연결성, 솔버 자동 플레이 5시드 완주).
+
+## 별도 프로젝트: 성문 광장 난투 (`arena_brawl/`, Godot 4.3+)
+- 웹 게임과 무관한 Godot 프로젝트. 설명은 `arena_brawl/README.md`. `FighterData.gd`(Resource) · `Brawler.gd`(CharacterBody3D) · `ArenaController.gd`(맵·조명·매치·HUD), 노드는 전부 코드로 생성.

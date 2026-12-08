@@ -1,0 +1,22 @@
+; Engine configuration file.
+; Godot 4.3+ 에서 이 폴더(arena_brawl/)를 프로젝트로 열면 바로 실행된다.
+
+config_version=5
+
+[application]
+
+config/name="성문 광장 난투 (Gate Plaza Brawl)"
+config/description="전통 성문·광장 배경 한 화면 직접조작 KO 아레나 난투"
+run/main_scene="res://scenes/Main.tscn"
+config/features=PackedStringArray("4.3", "Forward Plus")
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+
+[rendering]
+
+anti_aliasing/quality/msaa_3d=2
