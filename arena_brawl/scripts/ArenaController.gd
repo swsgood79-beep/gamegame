@@ -18,6 +18,11 @@ const NIGHT_AMBIENT := Color(0.25, 0.3, 0.55)
 const NIGHT_SUN := Color(0.55, 0.65, 1.0)
 const LANTERN_COLOR := Color(1.0, 0.68, 0.32)
 
+## 카메라(B안 낮은 쿼터뷰): 플레이어 기준 오프셋과 바라보는 점
+const CAM_OFFSET := Vector3(7.5, 8.5, 10.5)
+const CAM_LOOK := Vector3(-0.6, 0.4, -1.6)
+const CAM_FOV := 42.0
+
 var fighters: Array[Brawler] = []
 var player: Brawler
 var camera: Camera3D
@@ -37,7 +42,7 @@ var _mat_wood: StandardMaterial3D
 var _mat_dark_wood: StandardMaterial3D
 var _mat_roof: StandardMaterial3D
 var _mat_red: StandardMaterial3D
-var _cam_base := Vector3.ZERO
+var _cam_focus := Vector3.ZERO
 var _shake := 0.0
 var _hitstop_active := false
 var _match_over := false
@@ -61,6 +66,9 @@ func _ready() -> void:
 	_build_arena()
 	_build_hud()
 	_spawn_fighters()
+	if player:
+		_cam_focus = player.global_position
+	_update_camera(0.0)
 	_update_hud()
 	_start_countdown()
 
@@ -72,12 +80,22 @@ func _process(delta: float) -> void:
 			_enter_night_phase()
 		if time_left <= 0.0:
 			_end_match()
+	_update_camera(delta)
+	_update_hud()
+
+
+## B안 낮은 쿼터뷰: 대각선 위에서 플레이어를 부드럽게 따라간다(광장 밖으로는 덜 나가게 제한).
+func _update_camera(delta: float) -> void:
+	if player:
+		var target := player.global_position
+		target.x = clampf(target.x, -ARENA_HALF.x + 3.0, ARENA_HALF.x - 3.0)
+		target.z = clampf(target.z, -ARENA_HALF.y + 2.0, ARENA_HALF.y - 1.0)
+		target.y = 0.0
+		_cam_focus = _cam_focus.lerp(target, 1.0 - exp(-delta * 5.0))
+	camera.look_at_from_position(_cam_focus + CAM_OFFSET, _cam_focus + CAM_LOOK)
 	if _shake > 0.0:
 		_shake = move_toward(_shake, 0.0, delta * 2.5)
-		camera.position = _cam_base + Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), 0.0) * _shake * 0.35
-	else:
-		camera.position = _cam_base
-	_update_hud()
+		camera.position += Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * _shake * 0.3
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -192,11 +210,10 @@ func _build_environment() -> void:
 func _build_camera() -> void:
 	camera = Camera3D.new()
 	camera.name = "Camera3D"
-	camera.fov = 40.0
+	camera.fov = CAM_FOV
 	add_child(camera)
-	camera.look_at_from_position(Vector3(0.0, 15.5, 15.5), Vector3(0.0, -0.6, -0.8))
+	camera.look_at_from_position(_cam_focus + CAM_OFFSET, _cam_focus + CAM_LOOK)
 	camera.current = true
-	_cam_base = camera.position
 
 
 ## 낮 → 밤: 하늘·앰비언트·태양을 어둡게, 푸른 안개, 등불 점등, 반딧불, 오라/무기 발광 강화.

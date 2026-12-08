@@ -179,3 +179,65 @@ static func ring_glow() -> Texture2D:
 	var t := ImageTexture.create_from_image(img)
 	_cache["ring"] = t
 	return t
+
+
+## 캐릭터 얼굴 (16px): 앞머리, 눈썹, 2x3 눈 + 하이라이트, 볼터치, 입.
+static func face(skin: Color, hair: Color, angry: bool) -> Texture2D:
+	var key := "face_%s_%s_%s" % [skin.to_html(), hair.to_html(), angry]
+	if _cache.has(key):
+		return _cache[key]
+	var img := _img(16, 16, skin)
+	var dark := Color(0.08, 0.06, 0.08)
+	img.fill_rect(Rect2i(0, 0, 16, 4), hair)
+	img.fill_rect(Rect2i(0, 4, 2, 6), hair)
+	img.fill_rect(Rect2i(14, 4, 2, 6), hair)
+	img.fill_rect(Rect2i(5, 4, 2, 1), hair)
+	img.fill_rect(Rect2i(10, 4, 1, 1), hair)
+	var brow := hair.darkened(0.3)
+	if angry:
+		img.fill_rect(Rect2i(3, 6, 2, 1), brow)
+		img.fill_rect(Rect2i(5, 7, 2, 1), brow)
+		img.fill_rect(Rect2i(9, 7, 2, 1), brow)
+		img.fill_rect(Rect2i(11, 6, 2, 1), brow)
+	else:
+		img.fill_rect(Rect2i(3, 6, 3, 1), brow)
+		img.fill_rect(Rect2i(10, 6, 3, 1), brow)
+	img.fill_rect(Rect2i(4, 8, 2, 3), dark)
+	img.fill_rect(Rect2i(10, 8, 2, 3), dark)
+	img.set_pixel(4, 8, Color.WHITE)
+	img.set_pixel(10, 8, Color.WHITE)
+	img.fill_rect(Rect2i(2, 11, 2, 1), Color(1.0, 0.6, 0.6))
+	img.fill_rect(Rect2i(12, 11, 2, 1), Color(1.0, 0.6, 0.6))
+	img.fill_rect(Rect2i(7, 13, 2, 1), Color(0.65, 0.22, 0.22))
+	if angry:
+		img.set_pixel(6, 12, Color(0.65, 0.22, 0.22))
+	return _tex(key, img)
+
+
+## 몸통 앞면 옷 그림 (16px). robe = 한복 깃·동정·고름·띠, armor = 비늘 띠 갑옷.
+static func torso(outfit: Color, trim: Color, style: String) -> Texture2D:
+	var key := "torso_%s_%s_%s" % [outfit.to_html(), trim.to_html(), style]
+	if _cache.has(key):
+		return _cache[key]
+	var img := _img(16, 16, outfit)
+	var shade := outfit.darkened(0.15)
+	img.fill_rect(Rect2i(0, 0, 1, 16), shade)
+	img.fill_rect(Rect2i(15, 0, 1, 16), shade)
+	if style == "armor":
+		for y: int in [2, 6, 10]:
+			img.fill_rect(Rect2i(1, y, 14, 2), trim)
+			for x in range(1, 15, 3):
+				img.set_pixel(x, y + 1, trim.darkened(0.3))
+		img.fill_rect(Rect2i(6, 3, 4, 9), outfit.lightened(0.15))
+	else:
+		# 왼쪽 위에서 가운데로 내려오는 깃 + 흰 동정
+		for i in 8:
+			img.fill_rect(Rect2i(3 + i, i, 2, 1), trim)
+		img.fill_rect(Rect2i(3, 0, 2, 1), Color(0.97, 0.96, 0.92))
+		img.fill_rect(Rect2i(10, 0, 3, 1), trim)
+		img.fill_rect(Rect2i(11, 1, 2, 2), trim)
+		# 고름
+		img.fill_rect(Rect2i(10, 8, 1, 4), trim.lightened(0.2))
+	img.fill_rect(Rect2i(1, 12, 14, 2), trim)
+	img.fill_rect(Rect2i(7, 12, 2, 3), trim.lightened(0.25))
+	return _tex(key, img)
