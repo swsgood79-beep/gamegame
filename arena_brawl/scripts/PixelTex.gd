@@ -17,6 +17,39 @@ static func _vary(c: Color, rng: RandomNumberGenerator, amt: float) -> Color:
 	return Color(clampf(c.r + v, 0.0, 1.0), clampf(c.g + v, 0.0, 1.0), clampf(c.b + v, 0.0, 1.0), c.a)
 
 
+## 블록 캐릭터 얼굴 (24px 도트): 앞머리·옆머리, 세로로 긴 눈 + 하이라이트, 볼터치, 작은 입.
+static func cube_face(skin: Color, hair: Color, angry: bool) -> Texture2D:
+	var key := "cubeface_%s_%s_%s" % [skin.to_html(), hair.to_html(), angry]
+	if _cache.has(key):
+		return _cache[key]
+	var img := _img(24, 24, skin)
+	var ink := Color(0.1, 0.07, 0.09)
+	img.fill_rect(Rect2i(0, 0, 24, 6), hair)
+	for x: int in [0, 1, 2, 3, 7, 8, 9, 14, 15, 16, 20, 21, 22, 23]:
+		img.set_pixel(x, 6, hair)
+	img.fill_rect(Rect2i(0, 7, 3, 1), hair)
+	img.fill_rect(Rect2i(21, 7, 3, 1), hair)
+	img.fill_rect(Rect2i(0, 8, 2, 8), hair)
+	img.fill_rect(Rect2i(22, 8, 2, 8), hair)
+	if angry:
+		img.fill_rect(Rect2i(5, 9, 2, 1), ink)
+		img.fill_rect(Rect2i(7, 10, 2, 1), ink)
+		img.fill_rect(Rect2i(15, 10, 2, 1), ink)
+		img.fill_rect(Rect2i(17, 9, 2, 1), ink)
+	img.fill_rect(Rect2i(6, 11, 3, 4), ink)
+	img.fill_rect(Rect2i(15, 11, 3, 4), ink)
+	img.set_pixel(6, 11, Color.WHITE)
+	img.set_pixel(15, 11, Color.WHITE)
+	var blush := Color(1.0, 0.62, 0.62)
+	img.fill_rect(Rect2i(4, 16, 3, 1), blush)
+	img.fill_rect(Rect2i(17, 16, 3, 1), blush)
+	if angry:
+		img.fill_rect(Rect2i(10, 18, 4, 1), ink)
+	else:
+		img.fill_rect(Rect2i(11, 18, 2, 1), Color(0.7, 0.25, 0.25))
+	return _tex(key, img)
+
+
 static func _tex(key: String, img: Image) -> Texture2D:
 	img.generate_mipmaps()
 	var t := ImageTexture.create_from_image(img)
