@@ -22,6 +22,7 @@ const SKILL_DASH_TIME := 0.2
 const WINDUP_MOVE_MULT := 0.3
 const KNOCKBACK_DECAY := 28.0
 const OUTLINE_W := 0.022
+const TOY_SKIN := Color(0.97, 0.79, 0.21)
 
 static var _outline_mat: StandardMaterial3D
 
@@ -667,8 +668,8 @@ static func _limb(parent: Node3D, pivot_pos: Vector3, size: Vector3, mat: Materi
 	return pivot
 
 
-## 블록 + 검은 외곽선(살짝 큰 복제 박스를 뒷면만 그림).
-static func _part(parent: Node3D, size: Vector3, mat: Material, pos: Vector3, outline: bool = true) -> MeshInstance3D:
+## 블록. outline = true면 검은 외곽선(살짝 큰 복제 박스를 뒷면만 그림)도 붙인다.
+static func _part(parent: Node3D, size: Vector3, mat: Material, pos: Vector3, outline: bool = false) -> MeshInstance3D:
 	var mi := _mesh(parent, _box(size), mat, pos)
 	if outline:
 		var o := MeshInstance3D.new()
@@ -805,15 +806,14 @@ func _build_visuals() -> void:
 	leader_marker.visible = false
 
 
-## 레퍼런스 영상 같은 블록 캐릭터: 몸통만 한 정사각 머리, 도트로 그린 얼굴·옷, 검은 외곽선. -Z가 앞.
+## 플라스틱 장난감 피규어: 돌기 달린 원통 머리 + 인쇄된 얼굴, 위가 좁은 사다리꼴 몸통, 엉덩이 블록, 각진 다리, 둥근 팔·손. -Z가 앞.
 func _build_voxel_body() -> void:
-	var skin_c := Color(1.0, 0.85, 0.7)
-	var outfit := _flashable(data.outfit_color)
-	var skin := _flashable(skin_c)
-	var hair := _mat(data.hair_color)
-	var trim := _mat(data.trim_color)
-	var pants := _mat(data.trim_color.darkened(0.35))
-	var shoe := _mat(Color(0.12, 0.09, 0.08))
+	var outfit := _plastic(data.outfit_color, true)
+	outfit.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var skin := _plastic(TOY_SKIN, true)
+	var hair := _plastic(data.hair_color)
+	var trim := _plastic(data.trim_color)
+	var pants := _plastic(data.trim_color.darkened(0.3))
 	var style := "armor" if data.headgear == "helmet" else "robe"
 	var angry := data.weapon_kind == "greatsword" or data.weapon_kind == "spear"
 
@@ -821,59 +821,184 @@ func _build_voxel_body() -> void:
 	_body_root.name = "Body"
 	rig.add_child(_body_root)
 
-	_leg_l = _limb(_body_root, Vector3(-0.13, 0.4, 0.0), Vector3(0.25, 0.4, 0.27), pants, shoe)
-	_leg_r = _limb(_body_root, Vector3(0.13, 0.4, 0.0), Vector3(0.25, 0.4, 0.27), pants, shoe)
+	# 다리(엉덩이 축으로 회전) + 엉덩이 블록
+	_leg_l = Node3D.new()
+	_leg_l.position = Vector3(-0.15, 0.5, 0.0)
+	_body_root.add_child(_leg_l)
+	_leg_r = Node3D.new()
+	_leg_r.position = Vector3(0.15, 0.5, 0.0)
+	_body_root.add_child(_leg_r)
+	for leg: Node3D in [_leg_l, _leg_r]:
+		_part(leg, Vector3(0.29, 0.44, 0.3), pants, Vector3(0.0, -0.24, 0.0))
+		_part(leg, Vector3(0.29, 0.1, 0.38), pants, Vector3(0.0, -0.44, -0.04))
+	_part(_body_root, Vector3(0.62, 0.12, 0.3), pants, Vector3(0.0, 0.56, 0.0))
 
-	# 몸통 + 옷자락, 앞면에 도트 옷 그림
-	var torso := _part(_body_root, Vector3(0.56, 0.5, 0.3), outfit, Vector3(0.0, 0.65, 0.0))
-	torso.name = "BodyMesh"
-	_part(_body_root, Vector3(0.6, 0.14, 0.33), outfit, Vector3(0.0, 0.43, 0.0))
-	_decal(_body_root, PixelTex.torso(data.outfit_color, data.trim_color, style), Vector2(0.56, 0.5), Vector3(0.0, 0.65, -0.152))
+	# 몸통 + 앞면 인쇄
+	var torso := _mesh(_body_root, _taper_box(0.64, 0.44, 0.52, 0.3), outfit, Vector3(0.0, 0.88, 0.0), "BodyMesh")
+	torso.material_override = outfit
+	var print_m := _plastic(Color.WHITE, true)
+	print_m.albedo_texture = PixelTex.toy_torso(data.outfit_color, data.trim_color, style)
+	print_m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var deco := _mesh(_body_root, _trapezoid_quad(0.62, 0.43, 0.5), print_m, Vector3(0.0, 0.88, -0.153))
+	deco.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-	_arm_l = _limb(_body_root, Vector3(-0.375, 0.88, 0.0), Vector3(0.19, 0.46, 0.22), outfit, skin)
-	_arm_r = _limb(_body_root, Vector3(0.375, 0.88, 0.0), Vector3(0.19, 0.46, 0.22), outfit, skin)
+	# 팔: 어깨에서 살짝 벌어진 원통 + 소매 + 둥근 손
+	_arm_l = _toy_arm(-1.0, outfit, skin)
+	_arm_r = _toy_arm(1.0, outfit, skin)
 
-	# 머리: 정육면체 + 도트 얼굴 + 머리카락 블록
+	# 목 + 원통 머리 + 인쇄 얼굴 + 돌기
+	_mesh(_body_root, _cyl_mesh(0.1, 0.06, 16), skin, Vector3(0.0, 1.17, 0.0))
 	var head := Node3D.new()
 	head.name = "HeadMesh"
-	head.position.y = 1.23
+	head.position.y = 1.39
 	_body_root.add_child(head)
-	_part(head, Vector3(0.64, 0.64, 0.64), skin, Vector3.ZERO)
-	_decal(head, PixelTex.face(skin_c, data.hair_color, angry), Vector2(0.64, 0.64), Vector3(0.0, 0.0, -0.323))
-	_part(head, Vector3(0.68, 0.14, 0.68), hair, Vector3(0.0, 0.29, 0.0))
-	_part(head, Vector3(0.68, 0.5, 0.14), hair, Vector3(0.0, 0.05, 0.28))
+	_mesh(head, _cyl_mesh(0.25, 0.38, 32), skin, Vector3.ZERO)
+	var face_m := StandardMaterial3D.new()
+	face_m.albedo_texture = PixelTex.toy_face(angry)
+	face_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	face_m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	face_m.roughness = 0.3
+	var face := _mesh(head, _arc_mesh(0.253, 0.3, 1.8, 16), face_m, Vector3.ZERO)
+	face.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_mesh(head, _cyl_mesh(0.13, 0.08, 24), skin, Vector3(0.0, 0.23, 0.0))
 
 	var crest := Node3D.new()
 	crest.name = "CrestMesh"
 	head.add_child(crest)
+	var aura_m := _plastic(data.aura_color)
 	match data.headgear:
 		"gat":
-			var gat := _mat(Color(0.06, 0.06, 0.07), 0.5)
-			_part(crest, Vector3(1.0, 0.05, 1.0), gat, Vector3(0.0, 0.38, 0.0))
-			_part(crest, Vector3(0.36, 0.34, 0.36), gat, Vector3(0.0, 0.58, 0.0))
-			_part(crest, Vector3(0.38, 0.06, 0.38), trim, Vector3(0.0, 0.44, 0.0), false)
+			var gat := _plastic(Color(0.08, 0.08, 0.09))
+			_mesh(crest, _cyl_mesh(0.27, 0.12), hair, Vector3(0.0, 0.16, 0.02))
+			_mesh(crest, _cyl_mesh(0.5, 0.03, 40), gat, Vector3(0.0, 0.27, 0.0))
+			_mesh(crest, _cyl_mesh(0.19, 0.26, 28, 0.17), gat, Vector3(0.0, 0.41, 0.0))
+			_mesh(crest, _cyl_mesh(0.195, 0.04, 28), trim, Vector3(0.0, 0.3, 0.0))
 		"helmet":
-			var metal := _mat(data.trim_color.lerp(Color(0.6, 0.6, 0.65), 0.5), 0.35)
-			metal.metallic = 0.5
-			_part(crest, Vector3(0.74, 0.26, 0.74), metal, Vector3(0.0, 0.32, 0.0))
-			_part(crest, Vector3(0.8, 0.06, 0.8), metal, Vector3(0.0, 0.2, 0.0))
-			_part(crest, Vector3(0.1, 0.3, 0.34), _mat(data.aura_color), Vector3(0.0, 0.6, 0.0))
+			var metal := _plastic(data.trim_color.lerp(Color(0.65, 0.65, 0.7), 0.5))
+			metal.metallic = 0.4
+			_mesh(crest, _cyl_mesh(0.29, 0.2, 28, 0.16), metal, Vector3(0.0, 0.22, 0.0))
+			_mesh(crest, _cyl_mesh(0.31, 0.05, 28), metal, Vector3(0.0, 0.12, 0.0))
+			_part(crest, Vector3(0.06, 0.24, 0.3), aura_m, Vector3(0.0, 0.44, 0.0))
 		"gwanmo":
-			var hat := _mat(data.trim_color, 0.6)
-			_part(crest, Vector3(0.5, 0.34, 0.46), hat, Vector3(0.0, 0.47, 0.04))
-			_part(crest, Vector3(0.32, 0.08, 0.04), hat, Vector3(0.41, 0.48, 0.2))
-			_part(crest, Vector3(0.32, 0.08, 0.04), hat, Vector3(-0.41, 0.48, 0.2))
+			_mesh(crest, _cyl_mesh(0.27, 0.12), hair, Vector3(0.0, 0.16, 0.02))
+			_part(crest, Vector3(0.42, 0.26, 0.4), trim, Vector3(0.0, 0.36, 0.03))
+			_part(crest, Vector3(0.3, 0.06, 0.04), trim, Vector3(0.36, 0.38, 0.18))
+			_part(crest, Vector3(0.3, 0.06, 0.04), trim, Vector3(-0.36, 0.38, 0.18))
 		"topknot":
-			_part(crest, Vector3(0.24, 0.24, 0.24), hair, Vector3(0.0, 0.48, 0.05))
-			_part(crest, Vector3(0.26, 0.06, 0.26), trim, Vector3(0.0, 0.4, 0.05), false)
-			_part(crest, Vector3(0.54, 0.05, 0.05), _mat(data.aura_color), Vector3(0.0, 0.5, 0.05))
+			_mesh(crest, _cyl_mesh(0.28, 0.18, 28, 0.18), hair, Vector3(0.0, 0.21, 0.0))
+			_part(crest, Vector3(0.56, 0.24, 0.1), hair, Vector3(0.0, 0.0, 0.22))
+			_mesh(crest, _cyl_mesh(0.11, 0.16, 20), hair, Vector3(0.0, 0.42, 0.04))
+			_mesh(crest, _cyl_mesh(0.12, 0.04, 20), trim, Vector3(0.0, 0.36, 0.04))
+			_part(crest, Vector3(0.44, 0.035, 0.035), aura_m, Vector3(0.0, 0.43, 0.04))
+
+
+func _toy_arm(side: float, sleeve: Material, hand_m: Material) -> Node3D:
+	var p := Node3D.new()
+	p.position = Vector3(side * 0.29, 1.06, 0.0)
+	p.rotation.z = side * 0.12
+	_body_root.add_child(p)
+	var a := _mesh(p, _cyl_mesh(0.085, 0.42, 16), sleeve, Vector3(side * 0.04, -0.18, 0.0))
+	a.rotation.z = side * 0.1
+	_mesh(p, _cyl_mesh(0.095, 0.06, 16), sleeve, Vector3(side * 0.05, -0.37, 0.0))
+	var h := _mesh(p, _cyl_mesh(0.075, 0.12, 16), hand_m, Vector3(side * 0.06, -0.45, -0.03))
+	h.rotation.x = PI * 0.5
+	return p
+
+
+func _plastic(c: Color, flash: bool = false) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c
+	m.roughness = 0.3
+	m.clearcoat_enabled = true
+	m.clearcoat = 0.8
+	m.clearcoat_roughness = 0.25
+	if flash:
+		m.emission_enabled = true
+		m.emission = Color.WHITE
+		m.emission_energy_multiplier = 0.0
+		_flash_mats.append(m)
+	return m
+
+
+static func _cyl_mesh(r: float, h: float, segs: int = 24, top_r: float = -1.0) -> CylinderMesh:
+	var c := CylinderMesh.new()
+	c.bottom_radius = r
+	c.top_radius = r if top_r < 0.0 else top_r
+	c.height = h
+	c.radial_segments = segs
+	c.rings = 1
+	return c
+
+
+## 위가 좁은 사다리꼴 상자(앞뒤 깊이는 일정). 면 법선은 바깥쪽으로 직접 계산.
+static func _taper_box(wb: float, wt: float, h: float, d: float) -> ArrayMesh:
+	var hb := wb * 0.5
+	var ht := wt * 0.5
+	var y0 := -h * 0.5
+	var y1 := h * 0.5
+	var z0 := -d * 0.5
+	var z1 := d * 0.5
+	var c := [
+		Vector3(-hb, y0, z0), Vector3(hb, y0, z0), Vector3(hb, y0, z1), Vector3(-hb, y0, z1),
+		Vector3(-ht, y1, z0), Vector3(ht, y1, z0), Vector3(ht, y1, z1), Vector3(-ht, y1, z1),
+	]
+	var faces := [[0, 1, 5, 4], [2, 3, 7, 6], [3, 0, 4, 7], [1, 2, 6, 5], [4, 5, 6, 7], [3, 2, 1, 0]]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for f: Array in faces:
+		var a: Vector3 = c[f[0]]
+		var b: Vector3 = c[f[1]]
+		var cc: Vector3 = c[f[2]]
+		var dd: Vector3 = c[f[3]]
+		var n := (b - a).cross(cc - a).normalized()
+		if n.dot((a + b + cc + dd) * 0.25) < 0.0:
+			n = -n
+		for v: Vector3 in [a, b, cc, a, cc, dd]:
+			st.set_normal(n)
+			st.add_vertex(v)
+	return st.commit()
+
+
+## 몸통 앞면에 붙는 사다리꼴 판(-Z를 향함). UV는 아래 폭 기준.
+static func _trapezoid_quad(wb: float, wt: float, h: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var pts := [Vector3(wb * 0.5, -h * 0.5, 0.0), Vector3(-wb * 0.5, -h * 0.5, 0.0), Vector3(-wt * 0.5, h * 0.5, 0.0), Vector3(wt * 0.5, h * 0.5, 0.0)]
+	for i: int in [0, 1, 2, 0, 2, 3]:
+		var p: Vector3 = pts[i]
+		# 앞(-Z)에서 볼 때 화면 왼쪽 = +X
+		st.set_uv(Vector2((wb * 0.5 - p.x) / wb, 0.5 - p.y / h))
+		st.set_normal(Vector3.FORWARD)
+		st.add_vertex(p)
+	return st.commit()
+
+
+## 원통 머리 앞쪽(-Z 중심) 호 모양 판: 인쇄 얼굴용.
+static func _arc_mesh(r: float, h: float, arc: float, segs: int) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in segs:
+		var t0 := PI - arc * 0.5 + arc * float(i) / float(segs)
+		var t1 := PI - arc * 0.5 + arc * float(i + 1) / float(segs)
+		var u0 := float(i) / float(segs)
+		var u1 := float(i + 1) / float(segs)
+		var n0 := Vector3(sin(t0), 0.0, cos(t0))
+		var n1 := Vector3(sin(t1), 0.0, cos(t1))
+		var quad := [[n0, u0, 0.0], [n1, u1, 0.0], [n1, u1, 1.0], [n0, u0, 0.0], [n1, u1, 1.0], [n0, u0, 1.0]]
+		for q: Array in quad:
+			var n: Vector3 = q[0]
+			var v: float = q[2]
+			st.set_normal(n)
+			st.set_uv(Vector2(q[1], v))
+			st.add_vertex(n * r + Vector3(0.0, h * 0.5 - v * h, 0.0))
+	return st.commit()
 
 
 ## 무기 길이 = 사거리. -Z가 앞. 오른손 위치에 붙는다.
 func _build_weapon() -> Node3D:
 	var pivot := Node3D.new()
 	pivot.name = "WeaponNode"
-	pivot.position = Vector3(0.42, 0.5, -0.12)
+	pivot.position = Vector3(0.4, 0.62, -0.14)
 	var blade := _mat(Color(0.85, 0.87, 0.9), 0.25)
 	blade.metallic = 0.7
 	blade.emission_enabled = true
@@ -883,7 +1008,7 @@ func _build_weapon() -> Node3D:
 	var wood_m := _mat(Color(0.45, 0.28, 0.15))
 	match data.weapon_kind:
 		"spear":
-			pivot.position = Vector3(0.42, 0.62, 0.3)
+			pivot.position = Vector3(0.4, 0.7, 0.3)
 			_part(pivot, Vector3(0.07, 0.07, 2.6), wood_m, Vector3(0.0, 0.0, -0.9))
 			var tip := _part(pivot, Vector3(0.2, 0.04, 0.2), blade, Vector3(0.0, 0.0, -2.28))
 			tip.rotation.y = PI * 0.25

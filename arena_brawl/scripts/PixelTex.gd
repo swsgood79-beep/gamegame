@@ -241,3 +241,78 @@ static func torso(outfit: Color, trim: Color, style: String) -> Texture2D:
 	img.fill_rect(Rect2i(1, 12, 14, 2), trim)
 	img.fill_rect(Rect2i(7, 12, 2, 3), trim.lightened(0.25))
 	return _tex(key, img)
+
+
+static func _disc(img: Image, cx: float, cy: float, rx: float, ry: float, col: Color) -> void:
+	for y in range(int(cy - ry) - 1, int(cy + ry) + 2):
+		for x in range(int(cx - rx) - 1, int(cx + rx) + 2):
+			if x < 0 or y < 0 or x >= img.get_width() or y >= img.get_height():
+				continue
+			var dx := (float(x) + 0.5 - cx) / rx
+			var dy := (float(y) + 0.5 - cy) / ry
+			if dx * dx + dy * dy <= 1.0:
+				img.set_pixel(x, y, col)
+
+
+static func _stroke(img: Image, a: Vector2, b: Vector2, w: float, col: Color) -> void:
+	var steps := int(a.distance_to(b) * 2.0) + 1
+	for i in steps + 1:
+		var p := a.lerp(b, float(i) / float(steps))
+		_disc(img, p.x, p.y, w * 0.5, w * 0.5, col)
+
+
+## 장난감 피규어 인쇄 얼굴 (128x64, 투명 배경): 점 눈 + 하이라이트, 눈썹, 웃는 입(화난 얼굴은 찡그린 입).
+static func toy_face(angry: bool) -> Texture2D:
+	var key := "toyface_%s" % angry
+	if _cache.has(key):
+		return _cache[key]
+	var img := _img(128, 64, Color(0, 0, 0, 0))
+	var ink := Color(0.07, 0.06, 0.06)
+	_disc(img, 52.0, 26.0, 4.5, 6.0, ink)
+	_disc(img, 76.0, 26.0, 4.5, 6.0, ink)
+	img.fill_rect(Rect2i(51, 22, 2, 2), Color.WHITE)
+	img.fill_rect(Rect2i(75, 22, 2, 2), Color.WHITE)
+	if angry:
+		_stroke(img, Vector2(45, 15), Vector2(57, 19), 2.5, ink)
+		_stroke(img, Vector2(83, 15), Vector2(71, 19), 2.5, ink)
+		var prev := Vector2(56, 47)
+		for i in range(1, 11):
+			var t := float(i) / 10.0
+			var p := Vector2(lerpf(56.0, 72.0, t), 47.0 - sin(t * PI) * 3.0)
+			_stroke(img, prev, p, 2.5, ink)
+			prev = p
+	else:
+		_stroke(img, Vector2(47, 16), Vector2(56, 15), 2.5, ink)
+		_stroke(img, Vector2(72, 15), Vector2(81, 16), 2.5, ink)
+		var prev2 := Vector2(64.0 + cos(0.15 * PI) * 10.0, 38.0 + sin(0.15 * PI) * 10.0)
+		for i in range(1, 13):
+			var a := lerpf(0.15 * PI, 0.85 * PI, float(i) / 12.0)
+			var p2 := Vector2(64.0 + cos(a) * 10.0, 38.0 + sin(a) * 10.0)
+			_stroke(img, prev2, p2, 2.5, ink)
+			prev2 = p2
+	img.generate_mipmaps()
+	var tex := ImageTexture.create_from_image(img)
+	_cache[key] = tex
+	return tex
+
+
+## 장난감 피규어 몸통 인쇄 (64x64). robe = 한복 깃·동정·고름, armor = 갑옷 띠 + 가슴 장식. 아래에 띠.
+static func toy_torso(outfit: Color, trim: Color, style: String) -> Texture2D:
+	var key := "toytorso_%s_%s_%s" % [outfit.to_html(), trim.to_html(), style]
+	if _cache.has(key):
+		return _cache[key]
+	var img := _img(64, 64, outfit)
+	if style == "armor":
+		for y: int in [9, 24, 39]:
+			img.fill_rect(Rect2i(4, y, 56, 7), trim)
+		img.fill_rect(Rect2i(24, 11, 16, 35), outfit.lerp(Color.WHITE, 0.2))
+		_disc(img, 32.0, 28.0, 4.5, 4.5, trim)
+	else:
+		_stroke(img, Vector2(15, 0), Vector2(35, 31), 7.0, trim)
+		_stroke(img, Vector2(18, 0), Vector2(26, 12), 3.0, Color(0.96, 0.95, 0.9))
+		_stroke(img, Vector2(49, 0), Vector2(40, 15), 5.0, trim)
+		var tie := trim.lerp(Color.WHITE, 0.3)
+		_stroke(img, Vector2(38, 32), Vector2(41, 48), 2.5, tie)
+		_stroke(img, Vector2(38, 32), Vector2(35, 47), 2.5, tie)
+	img.fill_rect(Rect2i(0, 50, 64, 8), trim)
+	return _tex(key, img)
