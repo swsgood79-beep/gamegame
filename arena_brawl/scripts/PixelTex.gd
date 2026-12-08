@@ -316,3 +316,35 @@ static func toy_torso(outfit: Color, trim: Color, style: String) -> Texture2D:
 		_stroke(img, Vector2(38, 32), Vector2(35, 47), 2.5, tie)
 	img.fill_rect(Rect2i(0, 50, 64, 8), trim)
 	return _tex(key, img)
+
+
+## 오리지널 피규어 인쇄 얼굴 (64x64, 투명): 큰 타원 눈 + 하이라이트, 눈썹, 볼터치, 작은 입.
+static func chibi_face(angry: bool) -> Texture2D:
+	var key := "chibiface_%s" % angry
+	if _cache.has(key):
+		return _cache[key]
+	var img := _img(64, 64, Color(0, 0, 0, 0))
+	var ink := Color(0.1, 0.07, 0.08)
+	_disc(img, 12.0, 45.0, 5.0, 2.5, Color(1.0, 0.47, 0.51, 0.55))
+	_disc(img, 52.0, 45.0, 5.0, 2.5, Color(1.0, 0.47, 0.51, 0.55))
+	_disc(img, 21.0, 35.0, 4.0, 6.0, ink)
+	_disc(img, 43.0, 35.0, 4.0, 6.0, ink)
+	_disc(img, 20.0, 32.0, 1.6, 1.6, Color.WHITE)
+	_disc(img, 42.0, 32.0, 1.6, 1.6, Color.WHITE)
+	if angry:
+		_stroke(img, Vector2(15, 24), Vector2(26, 27), 2.2, ink)
+		_stroke(img, Vector2(49, 24), Vector2(38, 27), 2.2, ink)
+		_stroke(img, Vector2(28, 50), Vector2(36, 50), 2.2, ink)
+	else:
+		_stroke(img, Vector2(16, 25), Vector2(25, 24), 2.2, ink)
+		_stroke(img, Vector2(39, 24), Vector2(48, 25), 2.2, ink)
+		var prev := Vector2(32.0 + cos(0.15 * PI) * 4.0, 46.0 + sin(0.15 * PI) * 4.0)
+		for i in range(1, 9):
+			var a := lerpf(0.15 * PI, 0.85 * PI, float(i) / 8.0)
+			var p := Vector2(32.0 + cos(a) * 4.0, 46.0 + sin(a) * 4.0)
+			_stroke(img, prev, p, 2.2, ink)
+			prev = p
+	img.generate_mipmaps()
+	var tex := ImageTexture.create_from_image(img)
+	_cache[key] = tex
+	return tex
