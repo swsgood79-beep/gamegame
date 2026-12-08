@@ -84,6 +84,14 @@ var _weapon_base_pos := Vector3.ZERO
 var _swing_tween: Tween
 var _ko_tween: Tween
 
+# 복셀 몸 애니메이션
+var _body_root: Node3D
+var _leg_l: Node3D
+var _leg_r: Node3D
+var _arm_l: Node3D
+var _arm_r: Node3D
+var _anim_phase := 0.0
+
 
 func _ready() -> void:
 	motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
@@ -407,13 +415,14 @@ func _aim_assist(max_dist: float) -> void:
 			facing = to2.normalized()
 
 
+## 사각 광장 경계 안으로 붙잡는다.
 func _clamp_to_arena() -> void:
-	var flat := Vector2(global_position.x, global_position.z)
-	var r := ArenaController.ARENA_RADIUS - BODY_RADIUS
-	if flat.length() > r:
-		flat = flat.normalized() * r
+	var h := ArenaController.ARENA_HALF - Vector2(BODY_RADIUS, BODY_RADIUS)
+	var x := clampf(global_position.x, -h.x, h.x)
+	var z := clampf(global_position.z, -h.y, h.y)
+	if x != global_position.x or z != global_position.z:
 		_knockback *= 0.3
-	global_position = Vector3(flat.x, 0.0, flat.y)
+	global_position = Vector3(x, 0.0, z)
 
 
 static func _turn_toward(from: Vector3, to: Vector3, delta: float, speed: float) -> Vector3:
@@ -465,9 +474,11 @@ func _ai_update(delta: float) -> Vector3:
 		start_skill()
 
 	# 가장자리에 붙지 않도록 중앙 쪽으로 살짝
-	var flat := Vector3(global_position.x, 0.0, global_position.z)
-	if flat.length() > ArenaController.ARENA_RADIUS - 1.2:
-		move -= flat.normalized() * 0.6
+	var h := ArenaController.ARENA_HALF - Vector2(1.2, 1.2)
+	if absf(global_position.x) > h.x:
+		move.x -= signf(global_position.x) * 0.6
+	if absf(global_position.z) > h.y:
+		move.z -= signf(global_position.z) * 0.6
 	return move.normalized() if move.length() > 1.0 else move
 
 
@@ -521,7 +532,7 @@ func _process(delta: float) -> void:
 	leader_marker.visible = is_leader and alive
 	if leader_marker.visible:
 		leader_marker.rotate_y(delta * 2.0)
-		leader_marker.position.y = 2.7 + sin(t * 3.0) * 0.06
+		leader_marker.position.y = 3.0 + sin(t * 3.0) * 0.06
 
 	_flash = maxf(_flash - delta * 8.0, 0.0)
 	for m: StandardMaterial3D in _flash_mats:
@@ -530,20 +541,23 @@ func _process(delta: float) -> void:
 	# 오라: 기본 < 연속 처치 < 야간, 처치 직후 펄스
 	_aura_boost = maxf(_aura_boost - delta * 0.6, 0.0)
 	var s := float(mini(streak, 4))
-	var energy := 0.8 + 0.5 * s + (2.2 if _night else 0.0) + _aura_boost * 4.0
+	var energy := 0.7 + 0.35 * s + (1.3 if _night else 0.0) + _aura_boost * 2.5
 	if is_player:
 		energy += 0.4
-	_aura_mat.emission_energy_multiplier = energy
-	var base_scale := 1.15 if is_player else 1.0
-	var k := base_scale + 0.08 * s + 0.35 * _aura_boost + 0.03 * sin(t * 5.0)
-	aura_ring.scale = Vector3(k, 0.3, k)
+	var ac := data.aura_color
+	_aura_mat.albedo_color = Color(ac.r * energy, ac.g * energy, ac.b * energy, 1.0)
+	var base_scale := 1.2 if is_player else 1.0
+	var k := base_scale + 0.1 * s + 0.4 * _aura_boost + 0.04 * sin(t * 5.0)
+	aura_ring.scale = Vector3(k, 1.0, k)
 	aura_ring.visible = alive
 
 	for m: StandardMaterial3D in _weapon_mats:
-		m.emission_energy_multiplier = (1.8 if _night else 0.25) + 0.3 * s + _aura_boost
+		m.emission_energy_multiplier = (1.8 if _night else 0.2) + 0.3 * s + _aura_boost
 
 	# 리스폰 무적 깜빡임
 	rig.visible = not (alive and _blink_timer > 0.0 and fmod(t, 0.16) > 0.1)
+
+	_animate_body(delta)
 
 	# 전조 / 타격 플래시
 	if _strike_flash > 0.0:
@@ -556,6 +570,27 @@ func _process(delta: float) -> void:
 		var c := Color(1.0, 0.85, 0.35) if is_player else Color(1.0, 0.22, 0.1)
 		c.a = lerpf(0.15, 0.6, p)
 		_tele_mat.albedo_color = c
+
+
+## 걷기: 팔다리 흔들기 + 통통 튀기. 공격 중에는 오른팔을 앞으로.
+func _animate_body(delta: float) -> void:
+	if _leg_l == null:
+		return
+	var spd := Vector2(velocity.x, velocity.z).length()
+	var moving := alive and spd > 0.4
+	if moving:
+		_anim_phase += delta * (7.0 + spd * 0.8)
+	var amp := 0.75 if moving else 0.0
+	var sw := sin(_anim_phase) * amp
+	var f := minf(1.0, delta * 16.0)
+	_leg_l.rotation.x = lerpf(_leg_l.rotation.x, sw, f)
+	_leg_r.rotation.x = lerpf(_leg_r.rotation.x, -sw, f)
+	_arm_l.rotation.x = lerpf(_arm_l.rotation.x, -sw * 0.8, f)
+	var arm_target := sw * 0.8
+	if _pending != Action.NONE or (_swing_tween != null and _swing_tween.is_running()) or _skill_timer > 0.0:
+		arm_target = 1.4
+	_arm_r.rotation.x = lerpf(_arm_r.rotation.x, arm_target, minf(1.0, delta * 20.0))
+	_body_root.position.y = absf(sin(_anim_phase)) * 0.07 if moving else 0.0
 
 
 func _show_telegraph(line: bool) -> void:
@@ -573,7 +608,7 @@ func _update_hp_bar() -> void:
 	_hp_fill.position.x = -0.5 * (1.0 - ratio)
 
 
-static func _mat(color: Color, roughness: float = 0.8) -> StandardMaterial3D:
+static func _mat(color: Color, roughness: float = 0.85) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = color
 	m.roughness = roughness
@@ -611,25 +646,21 @@ static func _mesh(parent: Node3D, mesh: Mesh, mat: Material, pos: Vector3, node_
 	return mi
 
 
-static func _cyl(top: float, bottom: float, height: float) -> CylinderMesh:
-	var c := CylinderMesh.new()
-	c.top_radius = top
-	c.bottom_radius = bottom
-	c.height = height
-	return c
-
-
-static func _sphere(radius: float) -> SphereMesh:
-	var s := SphereMesh.new()
-	s.radius = radius
-	s.height = radius * 2.0
-	return s
-
-
 static func _box(size: Vector3) -> BoxMesh:
 	var b := BoxMesh.new()
 	b.size = size
 	return b
+
+
+## 어깨/엉덩이를 축으로 도는 팔다리. 메시는 축 아래로 매달린다.
+static func _limb(parent: Node3D, pivot_pos: Vector3, size: Vector3, mat: Material, end_mat: Material = null) -> Node3D:
+	var pivot := Node3D.new()
+	pivot.position = pivot_pos
+	parent.add_child(pivot)
+	_mesh(pivot, _box(size), mat, Vector3(0.0, -size.y * 0.5 + 0.03, 0.0))
+	if end_mat:
+		_mesh(pivot, _box(Vector3(size.x * 0.95, size.x * 0.95, size.z * 0.95)), end_mat, Vector3(0.0, -size.y + 0.02, 0.0))
+	return pivot
 
 
 func _add_visual(n: Node) -> void:
@@ -638,13 +669,14 @@ func _add_visual(n: Node) -> void:
 
 
 func _build_visuals() -> void:
-	for n in _visual_roots:
+	for n: Node in _visual_roots:
 		if is_instance_valid(n):
 			remove_child(n)
 			n.queue_free()
 	_visual_roots.clear()
 	_flash_mats.clear()
 	_weapon_mats.clear()
+	_leg_l = null
 
 	rig = Node3D.new()
 	rig.name = "Rig"
@@ -652,7 +684,7 @@ func _build_visuals() -> void:
 	if data.model_scene:
 		rig.add_child(data.model_scene.instantiate())
 	else:
-		_build_primitive_body()
+		_build_voxel_body()
 
 	weapon_node = _build_weapon()
 	rig.add_child(weapon_node)
@@ -661,36 +693,37 @@ func _build_visuals() -> void:
 	telegraph_zone = _build_telegraph()
 	rig.add_child(telegraph_zone)
 
-	# 발밑 오라 링
-	var torus := TorusMesh.new()
-	torus.inner_radius = 0.52
-	torus.outer_radius = 0.68 if is_player else 0.62
-	_aura_mat = _mat(data.aura_color * 0.3)
-	_aura_mat.emission_enabled = true
-	_aura_mat.emission = data.aura_color
+	# 발밑 오라: 부드러운 빛 링(가산 합성)
+	var disc := PlaneMesh.new()
+	disc.size = Vector2(1.7, 1.7)
+	_aura_mat = StandardMaterial3D.new()
+	_aura_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_aura_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_aura_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_aura_mat.albedo_texture = PixelTex.ring_glow()
+	_aura_mat.albedo_color = data.aura_color
 	aura_ring = MeshInstance3D.new()
 	aura_ring.name = "AuraRing"
-	aura_ring.mesh = torus
+	aura_ring.mesh = disc
 	aura_ring.material_override = _aura_mat
-	aura_ring.position.y = 0.04
-	aura_ring.scale = Vector3(1.0, 0.25, 1.0)
+	aura_ring.position.y = 0.03
 	aura_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_add_visual(aura_ring)
 
 	# 체력바 (카메라를 향하도록 _process에서 회전)
 	hp_bar = Node3D.new()
 	hp_bar.name = "HPBar"
-	hp_bar.position.y = 2.05
+	hp_bar.position.y = 2.35
 	_add_visual(hp_bar)
 	var bg_quad := QuadMesh.new()
-	bg_quad.size = Vector2(1.08, 0.16)
+	bg_quad.size = Vector2(1.0, 0.14)
 	var bg_mat := _unshaded(Color(0.05, 0.05, 0.05, 0.85))
 	bg_mat.no_depth_test = true
 	bg_mat.render_priority = 1
 	var hp_bg := _mesh(hp_bar, bg_quad, bg_mat, Vector3.ZERO)
 	hp_bg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var fill_quad := QuadMesh.new()
-	fill_quad.size = Vector2(1.0, 0.1)
+	fill_quad.size = Vector2(0.92, 0.08)
 	var fill_mat := _unshaded(Color(0.35, 0.95, 0.4) if is_player else Color(0.95, 0.35, 0.25))
 	fill_mat.no_depth_test = true
 	fill_mat.render_priority = 2
@@ -702,109 +735,146 @@ func _build_visuals() -> void:
 	name_label.text = data.display_name
 	name_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	name_label.no_depth_test = true
-	name_label.font_size = 40
+	name_label.font_size = 36
 	name_label.outline_size = 10
 	name_label.pixel_size = 0.006
 	name_label.modulate = data.aura_color.lerp(Color.WHITE, 0.5)
-	name_label.position.y = 2.3
+	name_label.position.y = 2.6
 	_add_visual(name_label)
 
-	# 1위 왕관
+	# 1위 왕관 (블록)
 	leader_marker = Node3D.new()
 	leader_marker.name = "LeaderMarker"
-	leader_marker.position.y = 2.7
+	leader_marker.position.y = 3.0
 	_add_visual(leader_marker)
 	var gold := _mat(Color(1.0, 0.8, 0.2), 0.3)
-	gold.metallic = 0.8
+	gold.metallic = 0.7
 	gold.emission_enabled = true
 	gold.emission = Color(1.0, 0.7, 0.1)
 	gold.emission_energy_multiplier = 1.5
-	_mesh(leader_marker, _cyl(0.26, 0.2, 0.16), gold, Vector3.ZERO)
-	for i in 5:
-		var a := TAU * float(i) / 5.0
-		_mesh(leader_marker, _sphere(0.055), gold, Vector3(cos(a) * 0.24, 0.12, sin(a) * 0.24))
+	_mesh(leader_marker, _box(Vector3(0.5, 0.14, 0.5)), gold, Vector3.ZERO)
+	for i in 4:
+		var a := TAU * float(i) / 4.0
+		_mesh(leader_marker, _box(Vector3(0.1, 0.18, 0.1)), gold, Vector3(cos(a) * 0.2, 0.15, sin(a) * 0.2))
 	leader_marker.visible = false
 
 
-## 아담한 체형 + 큰 머리 실루엣
-func _build_primitive_body() -> void:
+## 큰 정육면체 머리의 아담한 복셀 캐릭터. -Z가 앞.
+func _build_voxel_body() -> void:
 	var outfit := _flashable(data.outfit_color)
 	var trim := _mat(data.trim_color)
-	var skin := _flashable(Color(1.0, 0.86, 0.72))
-	var hair := _mat(Color(0.08, 0.06, 0.06))
-	var dark := _mat(Color(0.05, 0.05, 0.05))
+	var skin := _flashable(Color(1.0, 0.85, 0.7))
+	var hair := _mat(data.hair_color)
+	var dark := _mat(Color(0.06, 0.05, 0.05))
+	var pants := _mat(data.trim_color.darkened(0.35))
+	var shoe := _mat(Color(0.15, 0.1, 0.08))
 
-	_mesh(rig, _cyl(0.26, 0.44, 0.8), outfit, Vector3(0.0, 0.42, 0.0), "BodyMesh")
-	_mesh(rig, _cyl(0.32, 0.36, 0.09), trim, Vector3(0.0, 0.55, 0.0))   # 허리띠
-	_mesh(rig, _cyl(0.45, 0.45, 0.05), trim, Vector3(0.0, 0.04, 0.0))   # 옷단
-	_mesh(rig, _sphere(0.1), skin, Vector3(0.36, 0.6, -0.05))           # 손
-	_mesh(rig, _sphere(0.1), skin, Vector3(-0.36, 0.6, -0.05))
+	_body_root = Node3D.new()
+	_body_root.name = "Body"
+	rig.add_child(_body_root)
 
-	_mesh(rig, _sphere(0.36), skin, Vector3(0.0, 1.13, 0.0), "HeadMesh")
-	var back_hair := _mesh(rig, _sphere(0.37), hair, Vector3(0.0, 1.17, 0.07))
-	back_hair.scale = Vector3(1.0, 0.95, 0.9)
-	_mesh(rig, _sphere(0.045), dark, Vector3(0.13, 1.14, -0.33))       # 눈
-	_mesh(rig, _sphere(0.045), dark, Vector3(-0.13, 1.14, -0.33))
+	_leg_l = _limb(_body_root, Vector3(-0.13, 0.42, 0.0), Vector3(0.22, 0.42, 0.24), pants, shoe)
+	_leg_r = _limb(_body_root, Vector3(0.13, 0.42, 0.0), Vector3(0.22, 0.42, 0.24), pants, shoe)
+
+	_mesh(_body_root, _box(Vector3(0.6, 0.52, 0.36)), outfit, Vector3(0.0, 0.68, 0.0), "BodyMesh")
+	_mesh(_body_root, _box(Vector3(0.66, 0.2, 0.4)), outfit, Vector3(0.0, 0.44, 0.0))      # 두루마기 자락
+	_mesh(_body_root, _box(Vector3(0.64, 0.07, 0.39)), trim, Vector3(0.0, 0.58, 0.0))      # 띠
+	_mesh(_body_root, _box(Vector3(0.12, 0.42, 0.02)), trim, Vector3(0.08, 0.72, -0.19))  # 깃
+
+	_arm_l = _limb(_body_root, Vector3(-0.39, 0.9, 0.0), Vector3(0.18, 0.44, 0.22), outfit, skin)
+	_arm_r = _limb(_body_root, Vector3(0.39, 0.9, 0.0), Vector3(0.18, 0.44, 0.22), outfit, skin)
+
+	var head := Node3D.new()
+	head.name = "HeadMesh"
+	head.position.y = 1.28
+	_body_root.add_child(head)
+	_mesh(head, _box(Vector3(0.68, 0.68, 0.68)), skin, Vector3.ZERO)
+	_mesh(head, _box(Vector3(0.72, 0.18, 0.72)), hair, Vector3(0.0, 0.29, 0.0))
+	_mesh(head, _box(Vector3(0.72, 0.56, 0.16)), hair, Vector3(0.0, 0.02, 0.29))
+	_mesh(head, _box(Vector3(0.72, 0.12, 0.06)), hair, Vector3(0.0, 0.24, -0.33))
+	_mesh(head, _box(Vector3(0.06, 0.4, 0.5)), hair, Vector3(0.34, 0.05, 0.05))
+	_mesh(head, _box(Vector3(0.06, 0.4, 0.5)), hair, Vector3(-0.34, 0.05, 0.05))
+	_mesh(head, _box(Vector3(0.09, 0.13, 0.02)), dark, Vector3(0.15, 0.0, -0.345))     # 눈
+	_mesh(head, _box(Vector3(0.09, 0.13, 0.02)), dark, Vector3(-0.15, 0.0, -0.345))
+	var blush := _mat(Color(1.0, 0.6, 0.6))
+	_mesh(head, _box(Vector3(0.1, 0.05, 0.02)), blush, Vector3(0.23, -0.12, -0.345))
+	_mesh(head, _box(Vector3(0.1, 0.05, 0.02)), blush, Vector3(-0.23, -0.12, -0.345))
 
 	var crest := Node3D.new()
 	crest.name = "CrestMesh"
-	rig.add_child(crest)
+	head.add_child(crest)
 	match data.headgear:
 		"gat":
 			var gat := _mat(Color(0.06, 0.06, 0.07), 0.5)
-			_mesh(crest, _cyl(0.66, 0.66, 0.03), gat, Vector3(0.0, 1.42, 0.0))
-			_mesh(crest, _cyl(0.17, 0.21, 0.32), gat, Vector3(0.0, 1.59, 0.0))
-			_mesh(crest, _cyl(0.215, 0.215, 0.05), trim, Vector3(0.0, 1.46, 0.0))
+			_mesh(crest, _box(Vector3(1.05, 0.05, 1.05)), gat, Vector3(0.0, 0.4, 0.0))
+			_mesh(crest, _box(Vector3(0.38, 0.36, 0.38)), gat, Vector3(0.0, 0.6, 0.0))
+			_mesh(crest, _box(Vector3(0.4, 0.06, 0.4)), trim, Vector3(0.0, 0.46, 0.0))
 		"helmet":
 			var metal := _mat(data.trim_color.lerp(Color(0.6, 0.6, 0.65), 0.5), 0.35)
-			metal.metallic = 0.7
-			_mesh(crest, _cyl(0.2, 0.39, 0.3), metal, Vector3(0.0, 1.43, 0.0))
-			_mesh(crest, _cyl(0.0, 0.05, 0.3), metal, Vector3(0.0, 1.73, 0.0))
-			_mesh(crest, _sphere(0.09), _mat(data.aura_color), Vector3(0.0, 1.88, 0.0))
+			metal.metallic = 0.6
+			_mesh(crest, _box(Vector3(0.78, 0.3, 0.78)), metal, Vector3(0.0, 0.32, 0.0))
+			_mesh(crest, _box(Vector3(0.84, 0.06, 0.84)), metal, Vector3(0.0, 0.18, 0.0))
+			_mesh(crest, _box(Vector3(0.1, 0.34, 0.36)), _mat(data.aura_color), Vector3(0.0, 0.62, 0.0))
 		"gwanmo":
 			var hat := _mat(data.trim_color, 0.6)
-			_mesh(crest, _box(Vector3(0.48, 0.3, 0.42)), hat, Vector3(0.0, 1.47, 0.05))
-			_mesh(crest, _box(Vector3(0.4, 0.07, 0.03)), hat, Vector3(0.4, 1.52, 0.18))
-			_mesh(crest, _box(Vector3(0.4, 0.07, 0.03)), hat, Vector3(-0.4, 1.52, 0.18))
+			_mesh(crest, _box(Vector3(0.52, 0.36, 0.48)), hat, Vector3(0.0, 0.48, 0.04))
+			_mesh(crest, _box(Vector3(0.34, 0.08, 0.04)), hat, Vector3(0.42, 0.5, 0.2))
+			_mesh(crest, _box(Vector3(0.34, 0.08, 0.04)), hat, Vector3(-0.42, 0.5, 0.2))
+		"topknot":
+			_mesh(crest, _box(Vector3(0.26, 0.26, 0.26)), hair, Vector3(0.0, 0.5, 0.05))
+			_mesh(crest, _box(Vector3(0.28, 0.06, 0.28)), trim, Vector3(0.0, 0.42, 0.05))
+			_mesh(crest, _box(Vector3(0.56, 0.05, 0.05)), _mat(data.aura_color), Vector3(0.0, 0.52, 0.05))
 
 
-## 무기 길이 = 사거리. -Z가 앞.
+## 무기 길이 = 사거리. -Z가 앞. 오른손 위치에 붙는다.
 func _build_weapon() -> Node3D:
 	var pivot := Node3D.new()
 	pivot.name = "WeaponNode"
-	pivot.position = Vector3(0.38, 0.62, -0.05)
-	var blade := _mat(Color(0.82, 0.84, 0.88), 0.25)
-	blade.metallic = 0.8
+	pivot.position = Vector3(0.42, 0.5, -0.12)
+	var blade := _mat(Color(0.85, 0.87, 0.9), 0.25)
+	blade.metallic = 0.7
 	blade.emission_enabled = true
 	blade.emission = data.aura_color
 	_weapon_mats.append(blade)
-	var grip := _mat(data.trim_color)
+	var grip := _mat(data.trim_color.darkened(0.2))
+	var wood_m := _mat(Color(0.45, 0.28, 0.15))
 	match data.weapon_kind:
 		"spear":
-			pivot.position = Vector3(0.36, 0.7, 0.3)
-			var shaft := _mesh(pivot, _cyl(0.03, 0.03, 2.6), _mat(Color(0.45, 0.28, 0.15)), Vector3(0.0, 0.0, -0.9))
-			shaft.rotation.x = PI * 0.5
-			var tip := _mesh(pivot, _cyl(0.0, 0.08, 0.4), blade, Vector3(0.0, 0.0, -2.38))
-			tip.rotation.x = -PI * 0.5
-			_mesh(pivot, _sphere(0.08), _mat(Color(0.85, 0.1, 0.1)), Vector3(0.0, 0.0, -2.12))  # 붉은 술
+			pivot.position = Vector3(0.42, 0.62, 0.3)
+			_mesh(pivot, _box(Vector3(0.07, 0.07, 2.6)), wood_m, Vector3(0.0, 0.0, -0.9))
+			var tip := _mesh(pivot, _box(Vector3(0.2, 0.04, 0.2)), blade, Vector3(0.0, 0.0, -2.28))
+			tip.rotation.y = PI * 0.25
+			_mesh(pivot, _box(Vector3(0.06, 0.04, 0.3)), blade, Vector3(0.0, 0.0, -2.45))
+			_mesh(pivot, _box(Vector3(0.14, 0.14, 0.1)), _mat(Color(0.85, 0.1, 0.1)), Vector3(0.0, 0.0, -2.1))  # 붉은 술
 		"twin_blade":
-			_mesh(pivot, _box(Vector3(0.05, 0.05, 0.22)), grip, Vector3(0.0, 0.0, 0.05))
-			_mesh(pivot, _box(Vector3(0.1, 0.03, 0.8)), blade, Vector3(0.0, 0.0, -0.45))
-			_mesh(pivot, _box(Vector3(0.05, 0.05, 0.22)), grip, Vector3(-0.76, 0.0, 0.05))
-			_mesh(pivot, _box(Vector3(0.1, 0.03, 0.8)), blade, Vector3(-0.76, 0.0, -0.45))
+			_mesh(pivot, _box(Vector3(0.06, 0.06, 0.22)), grip, Vector3(0.0, 0.0, 0.05))
+			_mesh(pivot, _box(Vector3(0.1, 0.04, 0.8)), blade, Vector3(0.0, 0.0, -0.45))
+			_mesh(pivot, _box(Vector3(0.06, 0.06, 0.22)), grip, Vector3(-0.84, 0.0, 0.05))
+			_mesh(pivot, _box(Vector3(0.1, 0.04, 0.8)), blade, Vector3(-0.84, 0.0, -0.45))
+		"fan":
+			# 펼친 부채: 살 7개가 앞으로 반원을 이룬다
+			var paper := _mat(data.aura_color.lerp(Color(0.95, 0.93, 0.85), 0.55))
+			paper.emission_enabled = true
+			paper.emission = data.aura_color
+			_weapon_mats.append(paper)
+			_mesh(pivot, _box(Vector3(0.08, 0.08, 0.2)), wood_m, Vector3(0.0, 0.0, 0.05))
+			for i in 7:
+				var a := lerpf(-1.1, 1.1, float(i) / 6.0)
+				var slat := _mesh(pivot, _box(Vector3(0.16, 0.03, 0.75)), paper, Vector3(sin(a) * 0.42, 0.0, -cos(a) * 0.42))
+				slat.rotation.y = -a
 		_:  # greatsword
-			_mesh(pivot, _box(Vector3(0.07, 0.07, 0.34)), grip, Vector3(0.0, 0.0, 0.08))
-			_mesh(pivot, _box(Vector3(0.34, 0.07, 0.07)), grip, Vector3(0.0, 0.0, -0.1))
-			_mesh(pivot, _box(Vector3(0.18, 0.04, 1.5)), blade, Vector3(0.0, 0.0, -0.88))
+			_mesh(pivot, _box(Vector3(0.08, 0.08, 0.34)), grip, Vector3(0.0, 0.0, 0.08))
+			_mesh(pivot, _box(Vector3(0.38, 0.08, 0.08)), _mat(Color(0.75, 0.6, 0.2)), Vector3(0.0, 0.0, -0.1))
+			_mesh(pivot, _box(Vector3(0.24, 0.06, 1.5)), blade, Vector3(0.0, 0.0, -0.88))
+			_mesh(pivot, _box(Vector3(0.12, 0.065, 0.2)), blade, Vector3(0.0, 0.0, -1.7))
 	return pivot
 
 
 func _build_telegraph() -> Node3D:
 	var zone := Node3D.new()
 	zone.name = "TelegraphZone"
-	zone.position.y = 0.03
+	zone.position.y = 0.04
 	_tele_mat = _unshaded(Color(1.0, 0.2, 0.1, 0.3))
-	_tele_mat.render_priority = 0
 	_tele_sector = _mesh(zone, _sector_mesh(data.attack_range + BODY_RADIUS, data.attack_arc_deg), _tele_mat, Vector3.ZERO)
 	_tele_sector.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var plane := PlaneMesh.new()
@@ -843,10 +913,10 @@ func _weapon_windup(t: float) -> void:
 	match data.weapon_kind:
 		"spear":
 			_swing_tween.tween_property(weapon_node, "position:z", _weapon_base_pos.z + 0.45, t)
-		"twin_blade":
-			_swing_tween.tween_property(weapon_node, "rotation:y", -1.0, t)
-		_:
+		"greatsword":
 			_swing_tween.tween_property(weapon_node, "rotation:y", -1.3, t)
+		_:
+			_swing_tween.tween_property(weapon_node, "rotation:y", -1.0, t)
 
 
 func _weapon_swing() -> void:
@@ -856,12 +926,12 @@ func _weapon_swing() -> void:
 		"spear":
 			_swing_tween.tween_property(weapon_node, "position:z", _weapon_base_pos.z - 1.0, 0.07)
 			_swing_tween.tween_property(weapon_node, "position:z", _weapon_base_pos.z, 0.18)
-		"twin_blade":
-			_swing_tween.tween_property(weapon_node, "rotation:y", 1.1, 0.06)
-			_swing_tween.tween_property(weapon_node, "rotation:y", 0.0, 0.12)
-		_:
+		"greatsword":
 			_swing_tween.tween_property(weapon_node, "rotation:y", 1.4, 0.11).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 			_swing_tween.tween_property(weapon_node, "rotation:y", 0.0, 0.25)
+		_:
+			_swing_tween.tween_property(weapon_node, "rotation:y", 1.1, 0.07)
+			_swing_tween.tween_property(weapon_node, "rotation:y", 0.0, 0.14)
 
 
 func _weapon_reset() -> void:

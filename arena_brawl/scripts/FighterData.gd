@@ -5,13 +5,14 @@ extends Resource
 ## .tres로 저장해 두고 인스펙터에서 편집해도 된다.
 
 @export var display_name: String = "무명"
-@export_enum("greatsword", "spear", "twin_blade") var weapon_kind: String = "greatsword"
-## 머리 장식: gat(갓) / helmet(투구) / gwanmo(관모)
-@export_enum("gat", "helmet", "gwanmo") var headgear: String = "gat"
+@export_enum("greatsword", "spear", "twin_blade", "fan") var weapon_kind: String = "greatsword"
+## 머리 장식: gat(갓) / helmet(투구) / gwanmo(관모) / topknot(상투·쪽머리)
+@export_enum("gat", "helmet", "gwanmo", "topknot") var headgear: String = "gat"
 
 @export_group("Colors")
 @export var outfit_color: Color = Color(0.9, 0.9, 0.85)
 @export var trim_color: Color = Color(0.15, 0.15, 0.2)
+@export var hair_color: Color = Color(0.08, 0.06, 0.06)
 @export var aura_color: Color = Color(0.3, 0.85, 1.0)
 
 @export_group("Combat")
@@ -46,7 +47,7 @@ extends Resource
 
 
 ## 무기 종류별 기본 스탯을 채운 프리셋.
-static func make_preset(kind: String, p_name: String, outfit: Color, trim: Color, aura: Color, p_headgear: String = "gat") -> FighterData:
+static func make_preset(kind: String, p_name: String, outfit: Color, trim: Color, aura: Color, p_headgear: String = "gat", hair: Color = Color(0.08, 0.06, 0.06)) -> FighterData:
 	var d := FighterData.new()
 	d.display_name = p_name
 	d.weapon_kind = kind
@@ -54,6 +55,7 @@ static func make_preset(kind: String, p_name: String, outfit: Color, trim: Color
 	d.outfit_color = outfit
 	d.trim_color = trim
 	d.aura_color = aura
+	d.hair_color = hair
 	match kind:
 		"greatsword":
 			# 넓은 부채꼴, 느리지만 강한 한 방과 큰 넉백
@@ -89,4 +91,15 @@ static func make_preset(kind: String, p_name: String, outfit: Color, trim: Color
 			d.knockback_power = 4.5
 			d.dash_cooldown = 0.7
 			d.skill_range = 4.5
+		"fan":
+			# 부채: 거의 반원 범위, 피해는 낮지만 바람처럼 크게 밀어낸다
+			d.max_hp = 95.0
+			d.move_speed = 5.4
+			d.base_damage = 12.0
+			d.attack_range = 2.3
+			d.attack_arc_deg = 170.0
+			d.attack_interval = 0.5
+			d.windup_time = 0.16
+			d.knockback_power = 11.0
+			d.skill_range = 4.0
 	return d

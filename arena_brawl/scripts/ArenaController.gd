@@ -2,7 +2,8 @@ class_name ArenaController
 extends Node3D
 ## 매치·환경·UI 총괄: 전통 광장 맵/조명/카메라, 캐릭터 스폰, 제한 시간, 낮→밤 전환, KO 점수·순위 HUD.
 
-const ARENA_RADIUS := 10.0
+## 사각 광장의 반폭(x)·반깊이(z). 캐릭터는 이 안에서만 움직인다.
+const ARENA_HALF := Vector2(8.6, 6.6)
 const MATCH_TIME := 99.0
 const NIGHT_AT := 25.0
 const KO_POINTS := 100
@@ -28,6 +29,14 @@ var _env: Environment
 var _sun: DirectionalLight3D
 var _lanterns: Array[OmniLight3D] = []
 var _lantern_mats: Array[StandardMaterial3D] = []
+var _fireflies: CPUParticles3D
+var _mat_stone: StandardMaterial3D
+var _mat_curb: StandardMaterial3D
+var _mat_brick: StandardMaterial3D
+var _mat_wood: StandardMaterial3D
+var _mat_dark_wood: StandardMaterial3D
+var _mat_roof: StandardMaterial3D
+var _mat_red: StandardMaterial3D
 var _cam_base := Vector3.ZERO
 var _shake := 0.0
 var _hitstop_active := false
@@ -122,12 +131,17 @@ func _build_environment() -> void:
 	_env.background_color = DAY_SKY
 	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	_env.ambient_light_color = DAY_AMBIENT
-	_env.ambient_light_energy = 0.75
+	_env.ambient_light_energy = 0.7
 	_env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	_env.ssao_enabled = true
 	_env.glow_enabled = true
 	_env.glow_intensity = 0.9
 	_env.glow_bloom = 0.05
 	_env.glow_hdr_threshold = 1.0
+	# 밤에 짙어지는 푸른 안개 (낮에는 0)
+	_env.fog_enabled = true
+	_env.fog_light_color = Color(0.2, 0.25, 0.4)
+	_env.fog_density = 0.0
 	var we := WorldEnvironment.new()
 	we.name = "WorldEnvironment"
 	we.environment = _env
@@ -135,44 +149,80 @@ func _build_environment() -> void:
 
 	_sun = DirectionalLight3D.new()
 	_sun.name = "Sun"
-	_sun.rotation_degrees = Vector3(-55.0, -35.0, 0.0)
+	_sun.rotation_degrees = Vector3(-50.0, -40.0, 0.0)
 	_sun.light_color = DAY_SUN
-	_sun.light_energy = 1.25
+	_sun.light_energy = 1.3
 	_sun.shadow_enabled = true
 	add_child(_sun)
+
+	# 밤 반딧불
+	_fireflies = CPUParticles3D.new()
+	_fireflies.name = "Fireflies"
+	_fireflies.emitting = false
+	_fireflies.amount = 90
+	_fireflies.lifetime = 5.0
+	_fireflies.position = Vector3(0.0, 1.6, -1.0)
+	_fireflies.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_fireflies.emission_box_extents = Vector3(13.0, 1.4, 9.0)
+	_fireflies.direction = Vector3.UP
+	_fireflies.spread = 180.0
+	_fireflies.gravity = Vector3(0.0, 0.08, 0.0)
+	_fireflies.initial_velocity_min = 0.05
+	_fireflies.initial_velocity_max = 0.35
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(1, 1, 1, 0))
+	ramp.set_color(1, Color(1, 1, 1, 0))
+	ramp.add_point(0.25, Color(1, 1, 1, 1))
+	ramp.add_point(0.75, Color(1, 1, 1, 1))
+	_fireflies.color_ramp = ramp
+	var dot := QuadMesh.new()
+	dot.size = Vector2(0.07, 0.07)
+	var fm := StandardMaterial3D.new()
+	fm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	fm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	fm.vertex_color_use_as_albedo = true
+	fm.albedo_color = Color(1.0, 0.85, 0.45)
+	dot.material = fm
+	_fireflies.mesh = dot
+	add_child(_fireflies)
 
 
 func _build_camera() -> void:
 	camera = Camera3D.new()
 	camera.name = "Camera3D"
-	camera.fov = 44.0
+	camera.fov = 40.0
 	add_child(camera)
-	camera.look_at_from_position(Vector3(0.0, 19.0, 15.5), Vector3(0.0, 0.0, 0.6))
+	camera.look_at_from_position(Vector3(0.0, 15.5, 15.5), Vector3(0.0, -0.6, -0.8))
 	camera.current = true
 	_cam_base = camera.position
 
 
-## 낮 → 밤: 하늘·앰비언트·태양을 어둡게, 석등 점등, 오라/무기 발광 강화.
+## 낮 → 밤: 하늘·앰비언트·태양을 어둡게, 푸른 안개, 등불 점등, 반딧불, 오라/무기 발광 강화.
 func _enter_night_phase() -> void:
 	is_night = true
 	var tw := create_tween().set_parallel(true).set_trans(Tween.TRANS_SINE)
 	tw.tween_property(_env, "background_color", NIGHT_SKY, 3.0)
 	tw.tween_property(_env, "ambient_light_color", NIGHT_AMBIENT, 3.0)
-	tw.tween_property(_env, "ambient_light_energy", 0.45, 3.0)
-	tw.tween_property(_sun, "light_energy", 0.18, 3.0)
+	tw.tween_property(_env, "ambient_light_energy", 0.4, 3.0)
+	tw.tween_property(_env, "fog_density", 0.018, 3.0)
+	tw.tween_property(_sun, "light_energy", 0.15, 3.0)
 	tw.tween_property(_sun, "light_color", NIGHT_SUN, 3.0)
 	for i in _lanterns.size():
-		var delay := 0.8 + 0.18 * float(i)
-		tw.tween_property(_lanterns[i], "light_energy", 2.6, 0.6).set_delay(delay)
+		var delay := 0.8 + 0.12 * float(i)
+		tw.tween_property(_lanterns[i], "light_energy", 2.4, 0.6).set_delay(delay)
 	for i in _lantern_mats.size():
-		tw.tween_property(_lantern_mats[i], "emission_energy_multiplier", 4.0, 0.6).set_delay(0.8 + 0.18 * float(i))
+		tw.tween_property(_lantern_mats[i], "emission_energy_multiplier", 4.0, 0.6).set_delay(0.8 + 0.12 * float(i))
+	_fireflies.emitting = true
 	for b: Brawler in fighters:
 		b.set_night(true)
 	_show_banner("해가 졌다 — 등불이 켜진다!", Color(1.0, 0.8, 0.45))
 
 
 # ---------------------------------------------------------------------------
-# 맵: 돌바닥 원형 광장 + 성벽 + 북쪽 성문/문루 + 기와 건물 + 석등
+# 맵: 높인 사각 돌 광장 + 벽돌 성벽 + 성문/붉은 창살 문루 + 목조 건물 + 가로등 + 소품
+# (y = 0 이 광장 바닥, 주변 흙바닥은 y = -0.35)
 # ---------------------------------------------------------------------------
 
 func _m(color: Color, roughness: float = 0.9) -> StandardMaterial3D:
@@ -193,6 +243,7 @@ func _cyl(top: float, bottom: float, height: float, pos: Vector3, mat: Material,
 	mesh.top_radius = top
 	mesh.bottom_radius = bottom
 	mesh.height = height
+	mesh.radial_segments = 8
 	return _place_mesh(mesh, pos, mat, parent)
 
 
@@ -208,169 +259,249 @@ func _place_mesh(mesh: Mesh, pos: Vector3, mat: Material, parent: Node3D) -> Mes
 	return mi
 
 
+func _node(parent: Node3D, pos: Vector3, yaw: float = 0.0) -> Node3D:
+	var n := Node3D.new()
+	n.position = pos
+	n.rotation.y = yaw
+	parent.add_child(n)
+	return n
+
+
 func _build_arena() -> void:
 	var map := Node3D.new()
 	map.name = "Map"
 	add_child(map)
 
-	var earth := _m(Color(0.5, 0.43, 0.33))
-	var stone := _m(Color(0.68, 0.66, 0.62))
-	var stone_dark := _m(Color(0.52, 0.5, 0.47))
-	var seam := _m(Color(0.42, 0.4, 0.38))
-	var wall_stone := _m(Color(0.6, 0.57, 0.52))
-	var roof_tile := _m(Color(0.22, 0.24, 0.27), 0.7)
-	var red_wood := _m(Color(0.58, 0.14, 0.1))
-	var plaster := _m(Color(0.92, 0.89, 0.8))
-	var dancheong := _m(Color(0.2, 0.55, 0.45))
+	_mat_stone = PixelTex.mat(PixelTex.stone_tiles())
+	_mat_curb = PixelTex.mat(PixelTex.stone_tiles(), Color(0.8, 0.8, 0.82), 1.0)
+	_mat_brick = PixelTex.mat(PixelTex.bricks())
+	_mat_wood = PixelTex.mat(PixelTex.wood(), Color.WHITE, 1.0)
+	_mat_dark_wood = PixelTex.mat(PixelTex.wood(), Color(0.6, 0.5, 0.45), 1.0)
+	_mat_roof = PixelTex.mat(PixelTex.roof_tiles(), Color.WHITE, 1.0)
+	_mat_red = _m(Color(0.66, 0.14, 0.1))
+	var dirt := PixelTex.mat(PixelTex.dirt(), Color.WHITE, 0.25)
+	var grass := PixelTex.mat(PixelTex.grass(), Color.WHITE, 0.25)
 
-	# 바닥
-	var ground := MeshInstance3D.new()
-	var plane := PlaneMesh.new()
-	plane.size = Vector2(90.0, 90.0)
-	ground.mesh = plane
-	ground.material_override = earth
-	ground.position.y = -0.2
-	map.add_child(ground)
+	# 흙바닥 + 잔디밭 + 남쪽 흙길
+	_box(Vector3(80.0, 0.1, 70.0), Vector3(0.0, -0.4, 0.0), dirt, map)
+	_box(Vector3(9.0, 0.06, 12.0), Vector3(-15.0, -0.34, -2.0), grass, map)
+	_box(Vector3(7.0, 0.06, 9.0), Vector3(-4.6, -0.34, 12.5), grass, map)
+	_box(Vector3(7.0, 0.06, 9.0), Vector3(4.6, -0.34, 12.5), grass, map)
+	_box(Vector3(30.0, 0.06, 6.0), Vector3(0.0, -0.34, -17.0), grass, map)
 
-	# 원형 돌 광장 (동심원 + 방사형 줄눈)
-	_cyl(ARENA_RADIUS + 0.9, ARENA_RADIUS + 1.0, 0.3, Vector3(0.0, -0.17, 0.0), stone_dark, map)
-	_cyl(ARENA_RADIUS + 0.4, ARENA_RADIUS + 0.4, 0.2, Vector3(0.0, -0.1, 0.0), stone, map)
-	_cyl(7.0, 7.0, 0.01, Vector3(0.0, 0.003, 0.0), _m(Color(0.64, 0.62, 0.58)), map)
-	_cyl(3.6, 3.6, 0.01, Vector3(0.0, 0.006, 0.0), _m(Color(0.7, 0.68, 0.63)), map)
-	_cyl(1.3, 1.3, 0.01, Vector3(0.0, 0.009, 0.0), _m(Color(0.55, 0.2, 0.17)), map)
-	for i in 16:
-		var a := TAU * float(i) / 16.0
-		var seg := _box(Vector3(0.06, 0.01, ARENA_RADIUS - 1.4), Vector3(0.0, 0.008, 0.0), seam, map)
-		seg.rotation.y = a
-		seg.position = Vector3(sin(a), 0.0, cos(a)) * (1.4 + (ARENA_RADIUS - 1.4) * 0.5) + Vector3(0.0, 0.008, 0.0)
+	# 높인 돌 광장 + 테두리 돌
+	var pw := ARENA_HALF.x * 2.0 + 0.8
+	var pd := ARENA_HALF.y * 2.0 + 0.8
+	_box(Vector3(pw + 0.6, 0.42, pd + 0.6), Vector3(0.0, -0.23, 0.0), _mat_curb, map)
+	_box(Vector3(pw, 0.4, pd), Vector3(0.0, -0.2, 0.0), _mat_stone, map)
+	# 성문까지 이어지는 돌길
+	_box(Vector3(4.4, 0.12, 4.4), Vector3(0.0, -0.3, -pd * 0.5 - 2.0), _mat_stone, map)
 
-	# 성벽 (남쪽은 카메라 쪽이라 낮은 담장만)
-	var half := 14.5
-	var wall_h := 2.6
-	_box(Vector3(1.2, wall_h, half * 2.0), Vector3(half, wall_h * 0.5, 0.0), wall_stone, map)
-	_box(Vector3(1.2, wall_h, half * 2.0), Vector3(-half, wall_h * 0.5, 0.0), wall_stone, map)
-	_box(Vector3(half - 3.0, wall_h, 1.4), Vector3((half + 3.0) * 0.5, wall_h * 0.5, -half), wall_stone, map)
-	_box(Vector3(half - 3.0, wall_h, 1.4), Vector3(-(half + 3.0) * 0.5, wall_h * 0.5, -half), wall_stone, map)
-	_box(Vector3(half * 2.0, 0.5, 0.8), Vector3(0.0, 0.25, half), wall_stone, map)
-	# 여장(성가퀴)
-	var step := 1.6
-	var n := int(half * 2.0 / step)
-	for i in n:
-		var t := -half + step * (float(i) + 0.5)
-		_box(Vector3(0.9, 0.55, 0.9), Vector3(half, wall_h + 0.27, t), wall_stone, map)
-		_box(Vector3(0.9, 0.55, 0.9), Vector3(-half, wall_h + 0.27, t), wall_stone, map)
-		if absf(t) > 3.0:
-			_box(Vector3(0.9, 0.55, 0.9), Vector3(t, wall_h + 0.27, -half), wall_stone, map)
+	_build_wall(map, pd * 0.5 + 4.2)
 
-	_build_gate(map, half, wall_stone, roof_tile, red_wood, dancheong)
+	# 목조 건물들
+	_build_booth(_node(map, Vector3(-7.8, -0.35, -9.6)))
+	_build_house(_node(map, Vector3(8.6, -0.35, -9.3)), Vector3(7.0, 2.2, 2.4), false)
+	_build_house(_node(map, Vector3(15.5, -0.35, -7.2), -0.2), Vector3(5.0, 2.4, 3.2), true)
+	_build_house(_node(map, Vector3(-16.5, -0.35, -8.5), 0.15), Vector3(5.0, 2.2, 3.0), false)
+	# 화면 앞쪽 모서리의 큰 지붕
+	_build_house(_node(map, Vector3(-11.0, -0.35, 12.2)), Vector3(9.0, 2.6, 4.0), false)
+	_build_house(_node(map, Vector3(14.0, -0.35, 9.5), PI * 0.5), Vector3(7.0, 2.6, 3.6), true)
 
-	# 기와 건물: 성 안 북동·북서 모서리 + 성벽 너머로 지붕이 보이는 배경 건물
-	_build_hanok(map, Vector3(10.5, 0.0, -11.0), 0.6, roof_tile, red_wood, plaster, dancheong)
-	_build_hanok(map, Vector3(-10.5, 0.0, -11.0), -0.6, roof_tile, red_wood, plaster, dancheong)
-	for p: Vector3 in [Vector3(18.0, 0.0, -6.0), Vector3(18.0, 0.0, 4.0), Vector3(-18.0, 0.0, -6.0), Vector3(-18.0, 0.0, 4.0)]:
-		_build_hanok(map, p, PI * 0.5, roof_tile, red_wood, plaster, dancheong)
-	for x: float in [-9.5, 9.5]:
-		_build_hanok(map, Vector3(x, 0.0, -19.5), 0.0, roof_tile, red_wood, plaster, dancheong)
+	# 가로등 (광장 둘레 + 성문 양옆)
+	var lamp_spots := [
+		Vector3(-10.3, 0, -6.6), Vector3(10.3, 0, -6.6), Vector3(-10.3, 0, 0.0), Vector3(10.3, 0, 0.0),
+		Vector3(-10.3, 0, 6.6), Vector3(10.3, 0, 6.6), Vector3(-3.0, 0, -10.2), Vector3(3.0, 0, -10.2),
+		Vector3(4.0, 0, 10.4), Vector3(-4.0, 0, 10.4),
+	]
+	for p: Vector3 in lamp_spots:
+		_build_lamp_post(map, Vector3(p.x, -0.35, p.z))
 
-	# 석등 8기 (밤에 점등)
-	for i in 8:
-		var a := TAU * (float(i) + 0.5) / 8.0
-		_build_stone_lantern(map, Vector3(sin(a), 0.0, cos(a)) * (ARENA_RADIUS + 1.3))
+	# 광장 네 모서리 석등
+	for sx: float in [-1.0, 1.0]:
+		for sz: float in [-1.0, 1.0]:
+			_build_stone_lantern(map, Vector3(sx * (ARENA_HALF.x + 0.15), 0.0, sz * (ARENA_HALF.y + 0.15)))
 
-
-func _build_gate(map: Node3D, half: float, wall_stone: Material, roof_tile: Material, red_wood: Material, dancheong: Material) -> void:
-	var gate := Node3D.new()
-	gate.name = "NorthGate"
-	gate.position = Vector3(0.0, 0.0, -half)
-	map.add_child(gate)
-	# 육축(석축) 좌우 + 홍예 위 상인방
-	_box(Vector3(3.2, 4.0, 3.0), Vector3(3.6, 2.0, 0.0), wall_stone, gate)
-	_box(Vector3(3.2, 4.0, 3.0), Vector3(-3.6, 2.0, 0.0), wall_stone, gate)
-	_box(Vector3(4.2, 1.0, 3.0), Vector3(0.0, 3.5, 0.0), wall_stone, gate)
-	# 성문짝
-	var door := _m(Color(0.35, 0.12, 0.08))
-	var d1 := _box(Vector3(1.0, 3.0, 0.15), Vector3(-1.4, 1.5, 0.6), door, gate)
-	d1.rotation.y = 0.5
-	var d2 := _box(Vector3(1.0, 3.0, 0.15), Vector3(1.4, 1.5, 0.6), door, gate)
-	d2.rotation.y = -0.5
-	_box(Vector3(4.0, 3.0, 0.1), Vector3(0.0, 1.5, -1.0), _m(Color(0.08, 0.07, 0.07)), gate)
-	# 문루: 기단 + 붉은 기둥 + 단청 띠 + 2층 지붕
-	_box(Vector3(11.0, 0.35, 3.6), Vector3(0.0, 4.17, 0.0), wall_stone, gate)
-	for x: float in [-4.6, -2.3, 0.0, 2.3, 4.6]:
-		for z: float in [-1.3, 1.3]:
-			_cyl(0.15, 0.15, 2.0, Vector3(x, 5.35, z), red_wood, gate)
-	_box(Vector3(10.0, 0.35, 3.0), Vector3(0.0, 6.4, 0.0), dancheong, gate)
-	_roof(gate, Vector3(0.0, 6.6, 0.0), Vector3(13.0, 1.7, 5.2), roof_tile)
-	# 처마 아래 홍등 2개
-	for x: float in [-2.3, 2.3]:
-		_build_hanging_lantern(gate, Vector3(x, 5.6, 1.6))
+	# 소품: 수련용 허수아비, 통, 상자, 이정표, 울타리, 우물 도르래 대신 평상
+	_build_dummy(map, Vector3(-11.6, -0.35, -2.6))
+	_build_dummy(map, Vector3(-12.4, -0.35, 1.2))
+	_build_dummy(map, Vector3(-13.6, -0.35, -0.6))
+	_build_barrel(map, Vector3(11.6, -0.35, -5.8))
+	_build_barrel(map, Vector3(12.3, -0.35, -4.9))
+	_box(Vector3(0.7, 0.7, 0.7), Vector3(11.0, 0.0, -7.2), _mat_wood, map)
+	_box(Vector3(0.6, 0.6, 0.6), Vector3(11.1, 0.65, -7.2), _mat_wood, map)
+	_box(Vector3(2.0, 0.35, 1.0), Vector3(13.0, -0.15, 2.5), _mat_wood, map)   # 평상
+	var sign_post := _node(map, Vector3(-10.9, -0.35, 4.6), 0.3)
+	_box(Vector3(0.14, 1.4, 0.14), Vector3(0.0, 0.7, 0.0), _mat_wood, sign_post)
+	_box(Vector3(0.9, 0.22, 0.06), Vector3(0.2, 1.2, 0.0), _mat_wood, sign_post)
+	_build_fence(map, Vector3(-17.0, -0.35, 8.4), Vector3(-6.0, -0.35, 8.4))
+	_build_fence(map, Vector3(-18.0, -0.35, -5.0), Vector3(-18.0, -0.35, 6.0))
 
 
-## 팔작지붕 느낌: 넓은 처마판 + 삼각 지붕 + 용마루
-func _roof(parent: Node3D, base: Vector3, size: Vector3, mat: Material) -> void:
-	_box(Vector3(size.x, 0.18, size.z), base, mat, parent)
+## 북쪽 벽돌 성벽 + 성문 + 문루
+func _build_wall(map: Node3D, dist: float) -> void:
+	var z := -dist
+	var base_y := -0.35
+	var h := 4.4
+	var gate_w := 4.0
+	var wall_len := 26.0
+	_box(Vector3(wall_len, h, 1.4), Vector3(-(gate_w * 0.5 + wall_len * 0.5), base_y + h * 0.5, z), _mat_brick, map)
+	_box(Vector3(wall_len, h, 1.4), Vector3(gate_w * 0.5 + wall_len * 0.5, base_y + h * 0.5, z), _mat_brick, map)
+	_box(Vector3(gate_w, 1.2, 1.4), Vector3(0.0, base_y + h - 0.6, z), _mat_brick, map)
+	# 벽 위 띠 + 여장
+	var cap := _m(Color(0.55, 0.56, 0.58))
+	_box(Vector3(wall_len * 2.0 + gate_w, 0.2, 1.6), Vector3(0.0, base_y + h + 0.1, z), cap, map)
+	var x := -wall_len - gate_w * 0.5 + 0.5
+	while x < wall_len + gate_w * 0.5:
+		if absf(x) > 6.6:
+			_box(Vector3(0.7, 0.5, 0.5), Vector3(x, base_y + h + 0.45, z + 0.5), _mat_brick, map)
+		x += 1.25
+	# 밝은 돌 문틀 + 붉은 문짝(열림)
+	var frame := _m(Color(0.75, 0.74, 0.72))
+	_box(Vector3(0.4, 3.2, 1.6), Vector3(-gate_w * 0.5, base_y + 1.6, z), frame, map)
+	_box(Vector3(0.4, 3.2, 1.6), Vector3(gate_w * 0.5, base_y + 1.6, z), frame, map)
+	_box(Vector3(gate_w + 0.4, 0.4, 1.6), Vector3(0.0, base_y + 3.2, z), frame, map)
+	_box(Vector3(0.16, 3.0, 1.3), Vector3(-gate_w * 0.5 + 0.3, base_y + 1.5, z - 1.3), _mat_red, map)
+	_box(Vector3(0.16, 3.0, 1.3), Vector3(gate_w * 0.5 - 0.3, base_y + 1.5, z - 1.3), _mat_red, map)
+	# 문루: 기단 + 짙은 나무 몸체 + 붉은 창살 창 + 붉은 기둥 + 기와지붕
+	var top := base_y + h + 0.2
+	_box(Vector3(12.0, 0.3, 2.8), Vector3(0.0, top + 0.15, z), cap, map)
+	_box(Vector3(10.6, 2.0, 2.2), Vector3(0.0, top + 1.3, z), _mat_dark_wood, map)
+	var lattice := PixelTex.mat(PixelTex.lattice(), Color.WHITE, 1.0)
+	_box(Vector3(9.8, 1.1, 0.05), Vector3(0.0, top + 1.35, z + 1.12), lattice, map)
+	for px: float in [-5.1, -2.55, 0.0, 2.55, 5.1]:
+		_box(Vector3(0.24, 2.0, 0.24), Vector3(px, top + 1.3, z + 1.15), _mat_red, map)
+	_box(Vector3(10.6, 0.22, 0.26), Vector3(0.0, top + 0.4, z + 1.15), _mat_red, map)
+	_roof(map, Vector3(0.0, top + 2.35, z), Vector3(12.4, 1.4, 3.8))
+	# 성문 홍등
+	for gx: float in [-2.6, 2.6]:
+		_build_hanging_lantern(map, Vector3(gx, base_y + 2.6, z + 0.9))
+
+
+## 기와지붕: 처마판 + 삼각 지붕 + 용마루
+func _roof(parent: Node3D, base: Vector3, size: Vector3) -> void:
+	_box(Vector3(size.x, 0.16, size.z), base, _mat_roof, parent)
 	var prism := PrismMesh.new()
-	prism.size = Vector3(size.z * 0.85, size.y, size.x * 0.88)
-	var roof := _place_mesh(prism, base + Vector3(0.0, size.y * 0.5 + 0.09, 0.0), mat, parent)
+	prism.size = Vector3(size.z * 0.9, size.y, size.x * 0.94)
+	var roof := _place_mesh(prism, base + Vector3(0.0, size.y * 0.5 + 0.08, 0.0), _mat_roof, parent)
 	roof.rotation.y = PI * 0.5
-	_box(Vector3(size.x * 0.9, 0.22, 0.3), base + Vector3(0.0, size.y + 0.1, 0.0), _m(Color(0.15, 0.16, 0.18)), parent)
+	_box(Vector3(size.x * 0.96, 0.2, 0.28), base + Vector3(0.0, size.y + 0.1, 0.0), _m(Color(0.2, 0.22, 0.25)), parent)
 
 
-func _build_hanok(map: Node3D, pos: Vector3, yaw: float, roof_tile: Material, red_wood: Material, plaster: Material, dancheong: Material) -> void:
-	var h := Node3D.new()
-	h.position = pos
-	h.rotation.y = yaw
-	map.add_child(h)
-	_box(Vector3(5.0, 0.4, 3.6), Vector3(0.0, 0.2, 0.0), _m(Color(0.55, 0.52, 0.48)), h)
-	_box(Vector3(4.4, 2.0, 3.0), Vector3(0.0, 1.4, 0.0), plaster, h)
-	for x: float in [-2.2, 0.0, 2.2]:
-		for z: float in [-1.5, 1.5]:
-			_cyl(0.13, 0.13, 2.0, Vector3(x, 1.4, z), red_wood, h)
-	_box(Vector3(4.6, 0.25, 3.2), Vector3(0.0, 2.5, 0.0), dancheong, h)
-	_roof(h, Vector3(0.0, 2.65, 0.0), Vector3(6.4, 1.3, 4.8), roof_tile)
+## 목조 건물 (red = 붉은 기둥의 정자형)
+func _build_house(n: Node3D, size: Vector3, red: bool) -> void:
+	_box(Vector3(size.x + 0.4, 0.35, size.z + 0.4), Vector3(0.0, 0.17, 0.0), _m(Color(0.55, 0.53, 0.5)), n)
+	_box(Vector3(size.x, size.y, size.z), Vector3(0.0, 0.35 + size.y * 0.5, 0.0), _mat_dark_wood if not red else _m(Color(0.9, 0.87, 0.78)), n)
+	# 앞면 문/창 (어두운 구멍)
+	var hole := _m(Color(0.1, 0.08, 0.07))
+	var hx := -size.x * 0.5 + 1.0
+	while hx < size.x * 0.5 - 0.5:
+		_box(Vector3(0.9, 1.2, 0.05), Vector3(hx, 0.35 + 1.0, size.z * 0.5 + 0.02), hole, n)
+		hx += 1.8
+	var post := _mat_red if red else _mat_wood
+	for px: float in [-size.x * 0.5, 0.0, size.x * 0.5]:
+		_box(Vector3(0.2, size.y, 0.2), Vector3(px, 0.35 + size.y * 0.5, size.z * 0.5 + 0.08), post, n)
+	if red:
+		_box(Vector3(size.x, 0.25, 0.1), Vector3(0.0, 0.35 + size.y - 0.15, size.z * 0.5 + 0.1), _m(Color(0.2, 0.55, 0.45)), n)
+	_roof(n, Vector3(0.0, 0.35 + size.y + 0.05, 0.0), Vector3(size.x + 1.2, 1.2, size.z + 1.4))
+
+
+## 작은 목조 부스 (외쪽 경사 지붕)
+func _build_booth(n: Node3D) -> void:
+	for px: float in [-1.1, 1.1]:
+		for pz: float in [-0.8, 0.8]:
+			_box(Vector3(0.14, 2.3, 0.14), Vector3(px, 1.15, pz), _mat_wood, n)
+	_box(Vector3(2.4, 2.1, 0.1), Vector3(0.0, 1.05, -0.8), _mat_wood, n)
+	_box(Vector3(0.1, 2.1, 1.6), Vector3(-1.1, 1.05, 0.0), _mat_wood, n)
+	_box(Vector3(2.3, 0.9, 0.3), Vector3(0.0, 0.45, 0.75), _mat_wood, n)
+	var roof := _box(Vector3(2.9, 0.12, 2.3), Vector3(0.0, 2.45, 0.0), _mat_roof, n)
+	roof.rotation.x = 0.25
+
+
+func _build_lamp_post(map: Node3D, ground: Vector3) -> void:
+	var to_center := Vector2(-ground.x, -ground.z).normalized()
+	var n := _node(map, ground, atan2(-to_center.y, to_center.x))
+	_box(Vector3(0.16, 2.6, 0.16), Vector3(0.0, 1.3, 0.0), _mat_wood, n)
+	_box(Vector3(0.7, 0.1, 0.1), Vector3(0.3, 2.5, 0.0), _mat_wood, n)
+	var glow := _m(Color(0.95, 0.45, 0.2))
+	glow.emission_enabled = true
+	glow.emission = LANTERN_COLOR
+	glow.emission_energy_multiplier = 0.15
+	_lantern_mats.append(glow)
+	_box(Vector3(0.3, 0.38, 0.3), Vector3(0.6, 2.18, 0.0), glow, n)
+	_box(Vector3(0.38, 0.06, 0.38), Vector3(0.6, 2.4, 0.0), _m(Color(0.15, 0.12, 0.1)), n)
+	var light := OmniLight3D.new()
+	light.position = Vector3(0.6, 1.9, 0.0)
+	light.light_color = LANTERN_COLOR
+	light.light_energy = 0.0
+	light.omni_range = 5.0
+	n.add_child(light)
+	_lanterns.append(light)
 
 
 func _build_stone_lantern(map: Node3D, pos: Vector3) -> void:
-	var l := Node3D.new()
-	l.position = pos
-	map.add_child(l)
-	var granite := _m(Color(0.62, 0.6, 0.56))
-	_cyl(0.38, 0.42, 0.3, Vector3(0.0, 0.15, 0.0), granite, l)
-	_cyl(0.13, 0.16, 0.9, Vector3(0.0, 0.75, 0.0), granite, l)
-	_cyl(0.32, 0.25, 0.12, Vector3(0.0, 1.25, 0.0), granite, l)
-	var glow := _m(Color(1.0, 0.85, 0.6))
+	var n := _node(map, pos)
+	var granite := _m(Color(0.66, 0.65, 0.62))
+	_box(Vector3(0.6, 0.2, 0.6), Vector3(0.0, 0.1, 0.0), granite, n)
+	_box(Vector3(0.22, 0.6, 0.22), Vector3(0.0, 0.5, 0.0), granite, n)
+	var glow := _m(Color(1.0, 0.88, 0.6))
 	glow.emission_enabled = true
 	glow.emission = LANTERN_COLOR
 	glow.emission_energy_multiplier = 0.0
 	_lantern_mats.append(glow)
-	_box(Vector3(0.4, 0.38, 0.4), Vector3(0.0, 1.5, 0.0), glow, l)
-	_cyl(0.0, 0.42, 0.32, Vector3(0.0, 1.86, 0.0), granite, l)
+	_box(Vector3(0.36, 0.32, 0.36), Vector3(0.0, 0.96, 0.0), glow, n)
+	_box(Vector3(0.64, 0.14, 0.64), Vector3(0.0, 1.19, 0.0), granite, n)
+	_box(Vector3(0.3, 0.12, 0.3), Vector3(0.0, 1.32, 0.0), granite, n)
 	var light := OmniLight3D.new()
-	light.position = Vector3(0.0, 1.6, 0.0)
+	light.position = Vector3(0.0, 1.0, 0.0)
 	light.light_color = LANTERN_COLOR
 	light.light_energy = 0.0
-	light.omni_range = 6.5
-	l.add_child(light)
+	light.omni_range = 4.0
+	n.add_child(light)
 	_lanterns.append(light)
 
 
-func _build_hanging_lantern(parent: Node3D, pos: Vector3) -> void:
+func _build_hanging_lantern(map: Node3D, pos: Vector3) -> void:
 	var glow := _m(Color(0.9, 0.2, 0.15))
 	glow.emission_enabled = true
 	glow.emission = Color(1.0, 0.3, 0.15)
-	glow.emission_energy_multiplier = 0.0
+	glow.emission_energy_multiplier = 0.2
 	_lantern_mats.append(glow)
-	var mesh := SphereMesh.new()
-	mesh.radius = 0.32
-	mesh.height = 0.75
-	_place_mesh(mesh, pos, glow, parent)
+	_box(Vector3(0.36, 0.5, 0.36), pos, glow, map)
+	_box(Vector3(0.42, 0.06, 0.42), pos + Vector3(0.0, 0.28, 0.0), _m(Color(0.15, 0.1, 0.08)), map)
 	var light := OmniLight3D.new()
-	light.position = pos
-	light.light_color = Color(1.0, 0.45, 0.25)
+	light.position = pos + Vector3(0.0, -0.2, 0.4)
+	light.light_color = Color(1.0, 0.5, 0.3)
 	light.light_energy = 0.0
-	light.omni_range = 5.0
-	parent.add_child(light)
+	light.omni_range = 4.5
+	map.add_child(light)
 	_lanterns.append(light)
+
+
+func _build_dummy(map: Node3D, pos: Vector3) -> void:
+	var n := _node(map, pos, randf_range(-0.4, 0.4))
+	var straw := _m(Color(0.8, 0.68, 0.4))
+	_box(Vector3(0.16, 1.3, 0.16), Vector3(0.0, 0.65, 0.0), _mat_wood, n)
+	_box(Vector3(1.0, 0.12, 0.12), Vector3(0.0, 1.05, 0.0), _mat_wood, n)
+	_box(Vector3(0.4, 0.5, 0.3), Vector3(0.0, 0.9, 0.0), straw, n)
+	_box(Vector3(0.34, 0.34, 0.34), Vector3(0.0, 1.45, 0.0), straw, n)
+
+
+func _build_barrel(map: Node3D, pos: Vector3) -> void:
+	_cyl(0.32, 0.32, 0.8, pos + Vector3(0.0, 0.4, 0.0), _mat_wood, map)
+	_cyl(0.34, 0.34, 0.08, pos + Vector3(0.0, 0.62, 0.0), _m(Color(0.25, 0.22, 0.2)), map)
+	_cyl(0.34, 0.34, 0.08, pos + Vector3(0.0, 0.18, 0.0), _m(Color(0.25, 0.22, 0.2)), map)
+
+
+func _build_fence(map: Node3D, a: Vector3, b: Vector3) -> void:
+	var d := b - a
+	var length := d.length()
+	var n := _node(map, a, atan2(-d.z, d.x))
+	var count := int(length / 1.1)
+	for i in count + 1:
+		_box(Vector3(0.12, 0.9, 0.12), Vector3(float(i) * length / float(count), 0.45, 0.0), _mat_wood, n)
+	_box(Vector3(length, 0.08, 0.06), Vector3(length * 0.5, 0.7, 0.0), _mat_wood, n)
+	_box(Vector3(length, 0.08, 0.06), Vector3(length * 0.5, 0.35, 0.0), _mat_wood, n)
 
 
 # ---------------------------------------------------------------------------
@@ -378,25 +509,32 @@ func _build_hanging_lantern(parent: Node3D, pos: Vector3) -> void:
 # ---------------------------------------------------------------------------
 
 func _spawn_fighters() -> void:
+	# [이름, 무기, 옷, 장식, 오라, 머리 장식, 머리색]
 	var roster := [
-		["플레이어", "greatsword", Color(0.94, 0.93, 0.87), Color(0.12, 0.12, 0.16), Color(0.3, 0.85, 1.0), "gat"],
-		["창술사 무진", "spear", Color(0.25, 0.35, 0.62), Color(0.85, 0.7, 0.3), Color(1.0, 0.55, 0.15), "helmet"],
-		["쌍검 설화", "twin_blade", Color(0.86, 0.32, 0.42), Color(0.95, 0.85, 0.4), Color(1.0, 0.35, 0.75), "gwanmo"],
-		["포교 강철", "greatsword", Color(0.3, 0.3, 0.32), Color(0.75, 0.2, 0.15), Color(1.0, 0.22, 0.2), "helmet"],
-		["선비 청운", "spear", Color(0.55, 0.75, 0.6), Color(0.15, 0.22, 0.16), Color(0.45, 1.0, 0.4), "gat"],
-		["검무 달래", "twin_blade", Color(0.95, 0.95, 0.98), Color(0.6, 0.15, 0.3), Color(0.75, 0.5, 1.0), "gwanmo"],
+		["플레이어", "greatsword", Color(0.95, 0.94, 0.88), Color(0.15, 0.2, 0.4), Color(0.35, 0.85, 1.0), "gat", Color(0.08, 0.06, 0.06)],
+		["창술사 무진", "spear", Color(0.25, 0.35, 0.65), Color(0.85, 0.7, 0.3), Color(1.0, 0.55, 0.15), "helmet", Color(0.1, 0.08, 0.06)],
+		["쌍검 설화", "twin_blade", Color(0.88, 0.3, 0.4), Color(0.95, 0.85, 0.4), Color(1.0, 0.35, 0.75), "topknot", Color(0.12, 0.08, 0.08)],
+		["포교 강철", "greatsword", Color(0.28, 0.28, 0.3), Color(0.75, 0.2, 0.15), Color(1.0, 0.25, 0.2), "helmet", Color(0.05, 0.05, 0.05)],
+		["선비 청운", "fan", Color(0.5, 0.78, 0.55), Color(0.15, 0.25, 0.18), Color(0.45, 1.0, 0.45), "gat", Color(0.08, 0.06, 0.06)],
+		["검무 달래", "twin_blade", Color(0.97, 0.96, 0.98), Color(0.65, 0.15, 0.3), Color(0.8, 0.55, 1.0), "topknot", Color(0.1, 0.07, 0.07)],
+		["도사 백운", "fan", Color(0.92, 0.92, 0.95), Color(0.3, 0.3, 0.35), Color(0.9, 0.95, 1.0), "gwanmo", Color(0.85, 0.85, 0.88)],
+		["장군 호연", "greatsword", Color(0.75, 0.15, 0.12), Color(0.9, 0.75, 0.25), Color(1.0, 0.8, 0.2), "helmet", Color(0.08, 0.05, 0.04)],
+		["낭인 흑풍", "spear", Color(0.15, 0.15, 0.18), Color(0.55, 0.1, 0.1), Color(0.7, 0.2, 1.0), "topknot", Color(0.05, 0.05, 0.05)],
+		["궁녀 연화", "fan", Color(0.98, 0.85, 0.3), Color(0.8, 0.25, 0.35), Color(1.0, 0.6, 0.4), "topknot", Color(0.12, 0.08, 0.06)],
+		["무관 철우", "spear", Color(0.6, 0.65, 0.7), Color(0.2, 0.3, 0.5), Color(0.3, 0.6, 1.0), "gwanmo", Color(0.08, 0.06, 0.06)],
+		["협객 소율", "twin_blade", Color(0.3, 0.6, 0.65), Color(0.95, 0.95, 0.9), Color(0.3, 1.0, 0.85), "gat", Color(0.1, 0.07, 0.06)],
 	]
 	for i in roster.size():
 		var r: Array = roster[i]
 		var b := Brawler.new()
 		b.name = "Brawler%d" % i
-		b.data = FighterData.make_preset(r[1], r[0], r[2], r[3], r[4], r[5])
+		b.data = FighterData.make_preset(r[1], r[0], r[2], r[3], r[4], r[5], r[6])
 		b.is_player = i == 0
 		b.arena = self
 		add_child(b)
-		# 플레이어는 카메라 쪽(남쪽)에서 시작
+		# 타원으로 둘러서고, 플레이어는 카메라 쪽(남쪽)에서 시작
 		var a := TAU * float(i) / float(roster.size())
-		var pos := Vector3(sin(a), 0.0, cos(a)) * 6.0
+		var pos := Vector3(sin(a) * ARENA_HALF.x * 0.7, 0.0, cos(a) * ARENA_HALF.y * 0.7)
 		b.global_position = pos
 		b.facing = (-pos).normalized()
 		b.knocked_out.connect(_on_knocked_out)
@@ -410,9 +548,10 @@ func _spawn_fighters() -> void:
 func respawn_position() -> Vector3:
 	var best := Vector3.ZERO
 	var best_d := -1.0
-	for i in 16:
-		var a := TAU * float(i) / 16.0 + randf_range(-0.1, 0.1)
-		var cand := Vector3(sin(a), 0.0, cos(a)) * randf_range(4.0, ARENA_RADIUS - 1.5)
+	var hx := ARENA_HALF.x - 1.2
+	var hz := ARENA_HALF.y - 1.2
+	for i in 20:
+		var cand := Vector3(randf_range(-hx, hx), 0.0, randf_range(-hz, hz))
 		var nearest := INF
 		for b: Brawler in fighters:
 			if b.alive:
@@ -600,14 +739,14 @@ func _build_hud() -> void:
 	sb.bg_color = Color(0.05, 0.04, 0.06, 0.55)
 	sb.set_corner_radius_all(8)
 	panel.add_theme_stylebox_override("panel", sb)
-	_anchor(panel, 0, 0, 0, 0, 12, 12, 372, 232)
+	_anchor(panel, 0, 0, 0, 0, 12, 12, 372, 300)
 	root.add_child(panel)
 	_rank_label = RichTextLabel.new()
 	_rank_label.bbcode_enabled = true
 	_rank_label.scroll_active = false
 	_rank_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_rank_label.add_theme_font_size_override("normal_font_size", 17)
-	_rank_label.add_theme_font_size_override("bold_font_size", 17)
+	_rank_label.add_theme_font_size_override("normal_font_size", 16)
+	_rank_label.add_theme_font_size_override("bold_font_size", 16)
 	_anchor(_rank_label, 0, 0, 1, 1, 12, 8, -8, -6)
 	panel.add_child(_rank_label)
 
