@@ -585,7 +585,7 @@ func _animate_body(delta: float) -> void:
 	var moving := alive and spd > 0.4
 	if moving:
 		_anim_phase += delta * (7.0 + spd * 0.8)
-	var amp := 0.75 if moving else 0.0
+	var amp := 0.6 if moving else 0.0
 	var sw := sin(_anim_phase) * amp
 	var f := minf(1.0, delta * 16.0)
 	_leg_l.rotation.x = lerpf(_leg_l.rotation.x, sw, f)
@@ -595,7 +595,10 @@ func _animate_body(delta: float) -> void:
 	if _pending != Action.NONE or (_swing_tween != null and _swing_tween.is_running()) or _skill_timer > 0.0:
 		arm_target = 1.4
 	_arm_r.rotation.x = lerpf(_arm_r.rotation.x, arm_target, minf(1.0, delta * 20.0))
-	_body_root.position.y = absf(sin(_anim_phase)) * 0.07 if moving else 0.0
+	# 장난감처럼 뻣뻣하게 깡총깡총 + 좌우로 뒤뚱
+	_body_root.position.y = absf(sin(_anim_phase)) * 0.1 if moving else 0.0
+	var rock := sin(_anim_phase) * 0.07 if moving else 0.0
+	_body_root.rotation.z = lerpf(_body_root.rotation.z, rock, f)
 
 
 func _show_telegraph(line: bool) -> void:
@@ -807,8 +810,8 @@ func _build_visuals() -> void:
 	leader_marker.visible = false
 
 
-## 오리지널 장난감 피규어(약 3.5등신 피규어 비율): 작은 둥근 정육면체 머리(돌기 없음) + 인쇄 얼굴,
-## 긴 통 몸통에 감싼 옷 인쇄, 긴 팔다리, 둥근 주먹. 노란 피부·사다리꼴 몸통·원통 머리는 쓰지 않는다. -Z가 앞.
+## 오리지널 장난감 피규어(약 3.5등신): 작은 둥근 정육면체 머리(돌기 없음) + 점 눈 인쇄 얼굴,
+## 긴 통 몸통에 감싼 옷 인쇄, 엉덩이 블록 + 무릎 없는 네모 다리, 팔꿈치 없는 팔, 둥근 주먹, 반짝이는 광택. 노란 피부·사다리꼴 몸통·원통 머리는 쓰지 않는다. -Z가 앞.
 func _build_voxel_body() -> void:
 	var outfit := _plastic(data.outfit_color, true)
 	var skin := _plastic(CHIBI_SKIN, true)
@@ -823,6 +826,7 @@ func _build_voxel_body() -> void:
 	_body_root.name = "Body"
 	rig.add_child(_body_root)
 
+	_mesh(_body_root, _rbox(Vector3(0.5, 0.12, 0.3), 0.03), pants, Vector3(0.0, 0.58, 0.0))  # 엉덩이 블록
 	_leg_l = _chibi_leg(-1.0, pants, shoe)
 	_leg_r = _chibi_leg(1.0, pants, shoe)
 
@@ -845,9 +849,9 @@ func _build_voxel_body() -> void:
 	_body_root.add_child(head)
 	_mesh(head, _rbox(Vector3(0.5, 0.44, 0.46), 0.1), skin, Vector3.ZERO)
 	var face_q := QuadMesh.new()
-	face_q.size = Vector2(0.36, 0.36)
+	face_q.size = Vector2(0.46, 0.23)
 	var face_m := StandardMaterial3D.new()
-	face_m.albedo_texture = PixelTex.chibi_face(angry)
+	face_m.albedo_texture = PixelTex.toy_face(angry)
 	face_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	face_m.roughness = 0.4
 	var face := _mesh(head, face_q, face_m, Vector3(0.0, -0.02, -0.232))
@@ -890,13 +894,11 @@ func _build_voxel_body() -> void:
 
 func _chibi_leg(side: float, pants: Material, shoe: Material) -> Node3D:
 	var p := Node3D.new()
-	p.position = Vector3(side * 0.14, 0.56, 0.0)
+	p.position = Vector3(side * 0.13, 0.56, 0.0)
 	_body_root.add_child(p)
-	var cap := CapsuleMesh.new()
-	cap.radius = 0.12
-	cap.height = 0.5
-	_mesh(p, cap, pants, Vector3(0.0, -0.25, 0.0))
-	_mesh(p, _rbox(Vector3(0.26, 0.1, 0.34), 0.04), shoe, Vector3(0.0, -0.5, -0.04))
+	# 무릎 없는 네모 다리: 엉덩이에서 통째로 흔들린다
+	_mesh(p, _rbox(Vector3(0.22, 0.46, 0.28), 0.04), pants, Vector3(0.0, -0.23, 0.0))
+	_mesh(p, _rbox(Vector3(0.24, 0.08, 0.34), 0.03), shoe, Vector3(0.0, -0.48, -0.03))
 	return p
 
 
@@ -966,10 +968,10 @@ static func _rbox(size: Vector3, r: float, seg: int = 4) -> ArrayMesh:
 func _plastic(c: Color, flash: bool = false) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = c
-	m.roughness = 0.3
+	m.roughness = 0.18
 	m.clearcoat_enabled = true
-	m.clearcoat = 0.8
-	m.clearcoat_roughness = 0.25
+	m.clearcoat = 1.0
+	m.clearcoat_roughness = 0.1
 	# 직접 만든 메시(둥근 상자)의 감김 방향과 상관없이 보이도록
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	if flash:
