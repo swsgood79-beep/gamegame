@@ -537,7 +537,7 @@ func _process(delta: float) -> void:
 	leader_marker.visible = is_leader and alive
 	if leader_marker.visible:
 		leader_marker.rotate_y(delta * 2.0)
-		leader_marker.position.y = 2.55 + sin(t * 3.0) * 0.06
+		leader_marker.position.y = 2.75 + sin(t * 3.0) * 0.06
 
 	_flash = maxf(_flash - delta * 8.0, 0.0)
 	for m: StandardMaterial3D in _flash_mats:
@@ -764,7 +764,7 @@ func _build_visuals() -> void:
 	# 체력바 (카메라를 향하도록 _process에서 회전)
 	hp_bar = Node3D.new()
 	hp_bar.name = "HPBar"
-	hp_bar.position.y = 1.95
+	hp_bar.position.y = 2.1
 	_add_visual(hp_bar)
 	var bg_quad := QuadMesh.new()
 	bg_quad.size = Vector2(1.0, 0.14)
@@ -790,13 +790,13 @@ func _build_visuals() -> void:
 	name_label.outline_size = 10
 	name_label.pixel_size = 0.006
 	name_label.modulate = data.aura_color.lerp(Color.WHITE, 0.5)
-	name_label.position.y = 2.2
+	name_label.position.y = 2.35
 	_add_visual(name_label)
 
 	# 1위 왕관 (블록)
 	leader_marker = Node3D.new()
 	leader_marker.name = "LeaderMarker"
-	leader_marker.position.y = 2.55
+	leader_marker.position.y = 2.75
 	_add_visual(leader_marker)
 	var gold := _mat(Color(1.0, 0.8, 0.2), 0.3)
 	gold.metallic = 0.7
@@ -810,7 +810,7 @@ func _build_visuals() -> void:
 	leader_marker.visible = false
 
 
-## 블록 캐릭터(약 2.2등신): 큰 정육면체 머리 + 도트 얼굴, 머리카락 블록, 짧은 상자 몸통·팔다리. -Z가 앞.
+## 블록 캐릭터(약 3등신): 정육면체 머리 + 도트 얼굴, 머리카락 블록, 짧은 상자 몸통·팔다리. -Z가 앞.
 func _build_voxel_body() -> void:
 	var outfit := _plastic(data.outfit_color, true)
 	var skin := _plastic(CHIBI_SKIN, true)
@@ -828,10 +828,10 @@ func _build_voxel_body() -> void:
 	_leg_r = _chibi_leg(1.0, pants, shoe)
 
 	# 몸통 상자 + 옷 자락 + 앞면 옷 그림
-	_part(_body_root, Vector3(0.56, 0.14, 0.34), outfit, Vector3(0.0, 0.37, 0.0))
-	var torso := _part(_body_root, Vector3(0.5, 0.44, 0.3), outfit, Vector3(0.0, 0.58, 0.0))
+	_part(_body_root, Vector3(0.5, 0.12, 0.32), outfit, Vector3(0.0, 0.53, 0.0))
+	var torso := _part(_body_root, Vector3(0.46, 0.5, 0.28), outfit, Vector3(0.0, 0.78, 0.0))
 	torso.name = "BodyMesh"
-	_decal_quad(_body_root, Vector2(0.5, 0.44), PixelTex.torso(data.outfit_color, data.trim_color, style), Vector3(0.0, 0.58, -0.152))
+	_decal_quad(_body_root, Vector2(0.46, 0.5), PixelTex.torso(data.outfit_color, data.trim_color, style), Vector3(0.0, 0.78, -0.142))
 
 	_arm_l = _chibi_arm(-1.0, outfit, skin)
 	_arm_r = _chibi_arm(1.0, outfit, skin)
@@ -839,20 +839,19 @@ func _build_voxel_body() -> void:
 	# 큰 정육면체 머리 + 도트 얼굴 + 머리카락 블록
 	var head := Node3D.new()
 	head.name = "HeadMesh"
-	head.position.y = 1.13
+	head.position.y = 1.3
 	_body_root.add_child(head)
-	_part(head, Vector3(0.64, 0.66, 0.6), skin, Vector3.ZERO)
-	_decal_quad(head, Vector2(0.64, 0.66), PixelTex.cube_face(CHIBI_SKIN, data.hair_color, angry), Vector3(0.0, 0.0, -0.302))
-	_part(head, Vector3(0.7, 0.1, 0.66), hair, Vector3(0.0, 0.36, 0.0))
-	_part(head, Vector3(0.7, 0.62, 0.08), hair, Vector3(0.0, 0.02, 0.33))
-	_part(head, Vector3(0.05, 0.4, 0.66), hair, Vector3(0.345, 0.13, 0.0))
-	_part(head, Vector3(0.05, 0.4, 0.66), hair, Vector3(-0.345, 0.13, 0.0))
+	_part(head, Vector3(0.5, 0.5, 0.46), skin, Vector3.ZERO)
+	_decal_quad(head, Vector2(0.5, 0.5), PixelTex.cube_face(CHIBI_SKIN, data.hair_color, angry), Vector3(0.0, 0.0, -0.232))
+	_part(head, Vector3(0.55, 0.08, 0.51), hair, Vector3(0.0, 0.28, 0.0))
+	_part(head, Vector3(0.55, 0.48, 0.07), hair, Vector3(0.0, 0.02, 0.255))
+	_part(head, Vector3(0.04, 0.3, 0.51), hair, Vector3(0.27, 0.1, 0.0))
+	_part(head, Vector3(0.04, 0.3, 0.51), hair, Vector3(-0.27, 0.1, 0.0))
 
 	var crest := Node3D.new()
 	crest.name = "CrestMesh"
-	# 모자들은 작은 머리 기준으로 만든 값이라 큰 머리에 맞게 올리고 넓힌다
-	crest.position.y = 0.1
-	crest.scale = Vector3(1.3, 1.1, 1.3)
+	crest.position.y = 0.04
+	crest.scale = Vector3(1.05, 1.0, 1.05)
 	head.add_child(crest)
 	var trim := _plastic(data.trim_color)
 	var aura_m := _plastic(data.aura_color)
@@ -894,19 +893,19 @@ func _decal_quad(parent: Node3D, size: Vector2, tex: Texture2D, pos: Vector3) ->
 
 func _chibi_leg(side: float, pants: Material, shoe: Material) -> Node3D:
 	var p := Node3D.new()
-	p.position = Vector3(side * 0.12, 0.34, 0.0)
+	p.position = Vector3(side * 0.12, 0.5, 0.0)
 	_body_root.add_child(p)
-	_part(p, Vector3(0.2, 0.26, 0.24), pants, Vector3(0.0, -0.13, 0.0))
-	_part(p, Vector3(0.21, 0.09, 0.27), shoe, Vector3(0.0, -0.295, -0.015))
+	_part(p, Vector3(0.2, 0.42, 0.24), pants, Vector3(0.0, -0.21, 0.0))
+	_part(p, Vector3(0.21, 0.09, 0.27), shoe, Vector3(0.0, -0.455, -0.015))
 	return p
 
 
 func _chibi_arm(side: float, sleeve: Material, hand_m: Material) -> Node3D:
 	var p := Node3D.new()
-	p.position = Vector3(side * 0.33, 0.76, 0.0)
+	p.position = Vector3(side * 0.3, 0.98, 0.0)
 	_body_root.add_child(p)
-	_part(p, Vector3(0.15, 0.3, 0.16), sleeve, Vector3(0.0, -0.13, 0.0))
-	_part(p, Vector3(0.14, 0.1, 0.15), hand_m, Vector3(0.0, -0.33, 0.0))
+	_part(p, Vector3(0.14, 0.38, 0.15), sleeve, Vector3(0.0, -0.17, 0.0))
+	_part(p, Vector3(0.13, 0.1, 0.14), hand_m, Vector3(0.0, -0.41, 0.0))
 	return p
 
 
@@ -1006,7 +1005,7 @@ static func _arc_mesh(r: float, h: float, arc: float, segs: int) -> ArrayMesh:
 func _build_weapon() -> Node3D:
 	var pivot := Node3D.new()
 	pivot.name = "WeaponNode"
-	pivot.position = Vector3(0.36, 0.42, -0.12)
+	pivot.position = Vector3(0.34, 0.58, -0.12)
 	var blade := _mat(Color(0.85, 0.87, 0.9), 0.25)
 	blade.metallic = 0.7
 	blade.emission_enabled = true
@@ -1016,7 +1015,7 @@ func _build_weapon() -> Node3D:
 	var wood_m := _mat(Color(0.45, 0.28, 0.15))
 	match data.weapon_kind:
 		"spear":
-			pivot.position = Vector3(0.36, 0.5, 0.3)
+			pivot.position = Vector3(0.34, 0.66, 0.3)
 			_part(pivot, Vector3(0.07, 0.07, 2.6), wood_m, Vector3(0.0, 0.0, -0.9))
 			var tip := _part(pivot, Vector3(0.2, 0.04, 0.2), blade, Vector3(0.0, 0.0, -2.28))
 			tip.rotation.y = PI * 0.25
