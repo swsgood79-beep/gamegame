@@ -88,6 +88,16 @@ static func record_match(won: bool, score: int) -> void:
 
 
 ## AI 난이도 배율: [공격 빈도, 회피 확률, 반응 간격]
+## AI 방어 성향: [막기 확률, 패링 확률] (공격 전조를 봤을 때)
+static func ai_guard() -> Vector2:
+	match difficulty:
+		0:
+			return Vector2(0.2, 0.05)
+		2:
+			return Vector2(0.45, 0.4)
+	return Vector2(0.35, 0.15)
+
+
 static func ai_tuning() -> Vector3:
 	match difficulty:
 		0:

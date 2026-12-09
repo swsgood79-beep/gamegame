@@ -13,6 +13,9 @@ extends CharacterBody3D
 
 signal knocked_out(victim: Brawler, attacker: Brawler)
 signal damaged(victim: Brawler, attacker: Brawler, amount: float)
+signal leveled_up(b: Brawler)
+## 막기·패링·잡기 결과 연출용: kind = "block" / "parry" / "guard_break" / "throw" / "whiff"
+signal clash(b: Brawler, other: Brawler, kind: String)
 
 const BODY_RADIUS := 0.45
 const RESPAWN_DELAY := 2.0
@@ -27,7 +30,32 @@ const CHIBI_SKIN := Color(1.0, 0.84, 0.72)
 static var _outline_mat: StandardMaterial3D
 static var _rbox_cache: Dictionary = {}
 
-enum Action { NONE, ATTACK, SKILL, SPECIAL }
+enum Action { NONE, ATTACK, SKILL, SPECIAL, GRAB }
+
+## 공방 상성: 공격 → 잡기를 이긴다(잡기 선딜 중 맞으면 끊김), 잡기 → 막기를 이긴다(가드 브레이크),
+## 막기(누른 직후 패링) → 공격을 이긴다.
+const PARRY_WINDOW := 0.18
+const GUARD_SPEED := 0.4
+const GUARD_ARC_DEG := 150.0
+const GRAB_WINDUP := 0.12
+const GRAB_REACH := 1.5
+const GRAB_COOLDOWN := 1.2
+## 판 중 성장: 레벨 n → n+1 에 필요한 누적 경험치
+const XP_NEXT := [0, 60, 150, 270, 420]
+const MAX_LEVEL := 5
+## 강화 목록 [이름, 설명, 여러 번 가능]
+const UPGRADES := {
+	"hp": ["강철 근육", "최대 체력 +20%", true],
+	"dmg": ["날 선 무기", "공격력 +15%", true],
+	"spd": ["바람 걸음", "이동 속도 +12% · 회피 쿨타임 -20%", true],
+	"spcd": ["기공 수련", "특수기 쿨타임 -25%", true],
+	"range": ["넓은 칼바람", "공격·특수기 범위 +15%", true],
+	"steal": ["흡혈", "준 피해의 12%만큼 회복", true],
+	"combo4": ["4단 콤보", "마무리 일격 전에 한 타 더", false],
+	"parry": ["반격의 달인", "패링 판정 2배 · 반격 피해 +50%", false],
+	"wall": ["철벽", "막는 동안 피해 0 · 덜 밀림", false],
+	"revive": ["질긴 목숨", "부활 시간 -40% · 부활 무적 +1초", false],
+}
 
 ## 기본 공격 3단 콤보: 단계별 피해·넉백 배율. 1·2타는 제자리 경직, 3타(마무리)는 띄워 날린다.
 const COMBO_DMG := [1.0, 1.15, 1.8]
@@ -92,6 +120,34 @@ var _special_count := 0
 ## 마지막으로 맞은 공격이 띄우기(마무리 일격)였는지: 데미지 숫자 연출용
 var last_hit_big := false
 
+# 막기 / 패링 / 잡기
+var guarding := false
+var _guard_age := 0.0
+var _parry_ok := false
+var _parry_lock := 0.0
+var _counter := 0.0
+var _grab_cd := 0.0
+var _guard_fx: MeshInstance3D
+var _guard_mat: StandardMaterial3D
+var _guard_flash := 0.0
+var _combo_idx := 0
+
+# 판 중 성장
+var level := 1
+var xp := 0.0
+var mods := {"hp": 1.0, "dmg": 1.0, "spd": 1.0, "dash": 1.0, "spcd": 1.0, "range": 1.0, "steal": 0.0,
+	"respawn": 1.0, "parry": 1.0, "counter": 1.6, "wall": false, "combo4": false}
+var picks: Array[String] = []
+
+# AI 목표(점령할 깃발 위치)
+var _ai_goal := Vector3.ZERO
+var _ai_has_goal := false
+var _ai_guard_hold := 0.0
+var _ai_guard_delay := -1.0
+## 공격을 시작할 때마다 1씩 오른다(AI가 같은 전조에 한 번만 반응하도록)
+var act_serial := 0
+var _ai_seen := {}
+
 # AI
 var _ai_target: Brawler
 var _ai_think := 0.0
@@ -143,14 +199,14 @@ func _ready() -> void:
 	col.position.y = 0.75
 	add_child(col)
 	_build_visuals()
-	hp = data.max_hp
+	hp = max_hp()
 	_update_hp_bar()
 
 
 ## 로비 등에서 데이터를 바꾼 뒤 호출하면 외형·스탯을 다시 만든다.
 func apply_data(new_data: FighterData) -> void:
 	data = new_data
-	hp = minf(hp, data.max_hp)
+	hp = minf(hp, max_hp())
 	_build_visuals()
 	_update_hp_bar()
 
@@ -190,6 +246,7 @@ func _physics_process(delta: float) -> void:
 	var move_dir: Vector3 = _player_input(delta) if is_player else _ai_update(delta)
 	if _stun > 0.0:
 		move_dir = Vector3.ZERO
+	_update_guard(Input.is_action_pressed("guard") if is_player else _ai_wants_guard(delta), delta)
 
 	var vel := Vector3.ZERO
 	if _dash_timer > 0.0:
@@ -202,14 +259,16 @@ func _physics_process(delta: float) -> void:
 	elif _special_timer > 0.0:
 		vel = _special_update(delta, move_dir)
 	else:
-		var spd := data.move_speed
+		var spd := data.move_speed * (mods["spd"] as float)
 		if _pending != Action.NONE:
 			spd *= WINDUP_MOVE_MULT
 		vel = move_dir * spd
 		# 전조 중에는 방향 고정(표시된 범위 그대로 맞도록)
 		if _stun > 0.0:
 			spd = 0.0
-		if is_player and _pending == Action.NONE and move_dir.length_squared() > 0.01:
+		if guarding:
+			spd *= GUARD_SPEED
+		if is_player and _pending == Action.NONE and not guarding and move_dir.length_squared() > 0.01:
 			facing = _turn_toward(facing, move_dir.normalized(), delta, 30.0)
 
 	vel += _knockback
@@ -237,6 +296,8 @@ func _player_input(delta: float) -> Vector3:
 		start_skill()
 	if Input.is_action_just_pressed("special"):
 		start_special()
+	if Input.is_action_just_pressed("grab"):
+		start_grab()
 	if Input.is_action_just_pressed("attack"):
 		_attack_buffer = 0.18
 	if _attack_buffer > 0.0:
@@ -256,13 +317,17 @@ func start_attack() -> bool:
 		return false
 	_aim_assist(data.attack_range + 1.0)
 	_pending = Action.ATTACK
+	act_serial += 1
 	# 콤보 이어 치기: 직전 타격 뒤 짧은 시간 안에 누르면 다음 단계(선딜 짧아짐)
-	_cur_step = _combo if _combo_window > 0.0 else 0
-	_swing_dir = -1.0 if _cur_step == 1 else 1.0
+	guarding = false
+	var seq := _combo_seq()
+	_combo_idx = _combo if _combo_window > 0.0 and _combo < seq.size() else 0
+	_cur_step = seq[_combo_idx]
+	_swing_dir = -1.0 if _combo_idx % 2 == 1 else 1.0
 	_windup_total = data.windup_time * ([1.0, 0.55, 0.85][_cur_step] as float)
 	_windup_timer = _windup_total
 	_show_telegraph(false)
-	telegraph_zone.scale = Vector3.ONE * (1.15 if _cur_step == 2 else 1.0)
+	telegraph_zone.scale = Vector3.ONE * (1.15 if _cur_step == 2 else 1.0) * rng_mult()
 	_weapon_windup(_windup_total)
 	return true
 
@@ -273,7 +338,9 @@ func start_special() -> bool:
 		return false
 	var info: Array = SPECIALS[data.weapon_kind]
 	_aim_assist(4.5)
+	guarding = false
 	_pending = Action.SPECIAL
+	act_serial += 1
 	_windup_total = info[2]
 	_windup_timer = _windup_total
 	_aura_boost = 1.0
@@ -296,8 +363,10 @@ func start_skill() -> bool:
 	if not _can_act() or _skill_cd > 0.0:
 		return false
 	_aim_assist(data.skill_range + 1.0)
-	telegraph_zone.scale = Vector3.ONE
+	telegraph_zone.scale = Vector3.ONE * rng_mult()
+	guarding = false
 	_pending = Action.SKILL
+	act_serial += 1
 	_windup_total = data.skill_windup
 	_windup_timer = _windup_total
 	_show_telegraph(true)
@@ -314,7 +383,7 @@ func start_dash(dir: Vector3) -> bool:
 	_dash_dir = dir.normalized()
 	facing = _dash_dir
 	_dash_timer = data.dash_time
-	_dash_cd = data.dash_cooldown
+	_dash_cd = data.dash_cooldown * (mods["dash"] as float)
 	_invuln = maxf(_invuln, data.dash_time + 0.05)
 	Sfx.play("dash", global_position, -4.0)
 	if arena:
@@ -334,9 +403,9 @@ func _release_action() -> void:
 	var act := _pending
 	_pending = Action.NONE
 	if act == Action.ATTACK:
-		if _cur_step < 2:
+		if _combo_idx < _combo_seq().size() - 1:
 			_attack_cd = data.attack_interval * 0.5
-			_combo = _cur_step + 1
+			_combo = _combo_idx + 1
 			_combo_window = _attack_cd + COMBO_GRACE
 		else:
 			_attack_cd = data.attack_interval * 1.25
@@ -345,6 +414,8 @@ func _release_action() -> void:
 		_perform_strike(_cur_step)
 	elif act == Action.SPECIAL:
 		_begin_special()
+	elif act == Action.GRAB:
+		_perform_grab()
 	elif act == Action.SKILL:
 		_skill_cd = data.skill_cooldown
 		_skill_timer = SKILL_DASH_TIME
@@ -358,7 +429,9 @@ func _release_action() -> void:
 ## 전방 부채꼴(거리 attack_range, 각도 attack_arc_deg) 안의 적에게 apply_hit.
 ## step: 콤보 단계(0·1 = 경직 타격, 2 = 마무리 띄우기).
 func _perform_strike(step: int = 0) -> void:
-	var finisher := step == 2
+	var counter := _counter > 0.0
+	_counter = 0.0
+	var finisher := step == 2 or counter
 	_weapon_swing()
 	Sfx.play("swing_heavy" if data.weapon_kind == "greatsword" or finisher else "swing", global_position, -2.0)
 	# 내딛기: 공격 방향으로 반 걸음(마무리는 크게)
@@ -367,7 +440,7 @@ func _perform_strike(step: int = 0) -> void:
 	_tele_sector.visible = true
 	_tele_line.visible = false
 	telegraph_zone.visible = true
-	var reach := data.attack_range * (1.15 if finisher else 1.0)
+	var reach := data.attack_range * (1.15 if finisher else 1.0) * rng_mult()
 	var arc := data.attack_arc_deg + (20.0 if finisher else 0.0)
 	arena.spawn_slash(global_position, facing, reach + 0.2, arc, data.aura_color, _swing_dir, finisher)
 	var half := deg_to_rad(arc) * 0.5
@@ -385,10 +458,14 @@ func _perform_strike(step: int = 0) -> void:
 		if dist > 0.35 and facing.angle_to(to) > half + tolerance:
 			continue
 		var dir: Vector3 = to.normalized() if dist > 0.01 else facing
-		if other.apply_hit(self, data.base_damage * (COMBO_DMG[step] as float), dir, data.knockback_power * (COMBO_KB[step] as float), COMBO_STUN[step], finisher):
+		var dm := dmg() * (COMBO_DMG[step] as float) * ((mods["counter"] as float) if counter else 1.0)
+		var kbm := data.knockback_power * (COMBO_KB[2 if counter else step] as float)
+		if other.apply_hit(self, dm, dir, kbm, COMBO_STUN[2 if counter else step], finisher):
 			hits += 1
 	if hits > 0:
 		_on_strike_landed(finisher)
+		if counter:
+			clash.emit(self, null, "counter")
 
 
 ## 맞혔을 때 타격감: 플레이어가 관여하면 화면 전체 히트스톱·흔들림, 아니면 그 캐릭터만 멈칫.
@@ -402,11 +479,183 @@ func _on_strike_landed(big: bool) -> void:
 		_freeze = 0.09 if big else 0.05
 
 
+# --- 능력치(판 중 강화 반영) ---
+
+func max_hp() -> float:
+	return data.max_hp * (mods["hp"] as float)
+
+
+func dmg() -> float:
+	return data.base_damage * (mods["dmg"] as float)
+
+
+func rng_mult() -> float:
+	return mods["range"] as float
+
+
+func heal(v: float) -> void:
+	if alive:
+		hp = minf(max_hp(), hp + v)
+		_update_hp_bar()
+
+
+func xp_ratio() -> float:
+	if level >= MAX_LEVEL:
+		return 1.0
+	var lo: float = XP_NEXT[level - 1]
+	var hi: float = XP_NEXT[level]
+	return clampf((xp - lo) / maxf(hi - lo, 1.0), 0.0, 1.0)
+
+
+func gain_xp(v: float) -> void:
+	if level >= MAX_LEVEL or v <= 0.0:
+		return
+	xp += v
+	while level < MAX_LEVEL and xp >= (XP_NEXT[level] as float):
+		level += 1
+		_refresh_name()
+		leveled_up.emit(self)
+
+
+## 아직 고를 수 있는 강화 중 n개를 무작위로.
+func upgrade_options(n: int) -> Array:
+	var pool: Array = []
+	for id: String in UPGRADES.keys():
+		if (UPGRADES[id][2] as bool) or not picks.has(id):
+			pool.append(id)
+	pool.shuffle()
+	return pool.slice(0, n)
+
+
+func apply_upgrade(id: String) -> void:
+	picks.append(id)
+	match id:
+		"hp":
+			var before := max_hp()
+			mods["hp"] = (mods["hp"] as float) + 0.2
+			heal(max_hp() - before)
+		"dmg":
+			mods["dmg"] = (mods["dmg"] as float) + 0.15
+		"spd":
+			mods["spd"] = (mods["spd"] as float) + 0.12
+			mods["dash"] = (mods["dash"] as float) * 0.8
+		"spcd":
+			mods["spcd"] = (mods["spcd"] as float) * 0.75
+		"range":
+			mods["range"] = (mods["range"] as float) + 0.15
+			telegraph_zone.scale = Vector3.ONE * rng_mult()
+		"steal":
+			mods["steal"] = (mods["steal"] as float) + 0.12
+		"combo4":
+			mods["combo4"] = true
+		"parry":
+			mods["parry"] = 2.0
+			mods["counter"] = 2.4
+		"wall":
+			mods["wall"] = true
+		"revive":
+			mods["respawn"] = 0.6
+	_update_hp_bar()
+
+
+func _refresh_name() -> void:
+	if name_label:
+		name_label.text = "Lv%d %s" % [level, data.display_name] if level > 1 else data.display_name
+
+
+func _combo_seq() -> Array:
+	return [0, 1, 1, 2] if (mods["combo4"] as bool) else [0, 1, 2]
+
+
+# --- 막기 / 패링 / 잡기 ---
+
+## 막기 버튼 상태를 반영. 막기를 새로 누른 직후 PARRY_WINDOW 동안 맞으면 패링.
+func _update_guard(want: bool, delta: float) -> void:
+	_parry_lock = maxf(_parry_lock - delta, 0.0)
+	_counter = maxf(_counter - delta, 0.0)
+	_grab_cd = maxf(_grab_cd - delta, 0.0)
+	var can := alive and _pending == Action.NONE and _dash_timer <= 0.0 and _skill_timer <= 0.0 \
+			and _special_timer <= 0.0 and _stun <= 0.0
+	if want and can:
+		if not guarding:
+			guarding = true
+			_guard_age = 0.0
+			_parry_ok = _parry_lock <= 0.0  # 연타로 패링만 노리는 것 방지
+			_parry_lock = 0.45
+		else:
+			_guard_age += delta
+	else:
+		guarding = false
+	if _guard_fx:
+		_guard_fx.visible = guarding
+		_guard_flash = maxf(_guard_flash - delta * 5.0, 0.0)
+		var c := team_color().lerp(Color.WHITE, 0.3 + 0.6 * _guard_flash)
+		c.a = 0.35 + 0.5 * _guard_flash + (0.25 if _guard_age <= PARRY_WINDOW and _parry_ok else 0.0)
+		_guard_mat.albedo_color = c
+
+
+func start_grab() -> bool:
+	if not _can_act() or _grab_cd > 0.0:
+		return false
+	guarding = false
+	_aim_assist(GRAB_REACH + 1.0)
+	_pending = Action.GRAB
+	act_serial += 1
+	_windup_total = GRAB_WINDUP
+	_windup_timer = GRAB_WINDUP
+	return true
+
+
+## 잡기 판정: 앞의 적을 붙잡아 던진다. 막고 있던 적은 가드 브레이크(피해 1.5배).
+func _perform_grab() -> void:
+	_grab_cd = GRAB_COOLDOWN
+	var best: Brawler = null
+	var best_d := GRAB_REACH + BODY_RADIUS
+	for other: Brawler in arena.fighters:
+		if other == self or not other.alive or other.team == team or other._invuln > 0.0:
+			continue
+		var to: Vector3 = other.global_position - global_position
+		to.y = 0.0
+		var d := to.length()
+		if d < best_d and (d < 0.4 or facing.angle_to(to) < deg_to_rad(70.0)):
+			best_d = d
+			best = other
+	if best == null:
+		_stun = 0.45  # 헛잡기: 빈틈
+		clash.emit(self, null, "whiff")
+		return
+	var broke := best.guarding
+	_weapon_swing()
+	clash.emit(self, best, "guard_break" if broke else "throw")
+	best.apply_hit(self, dmg() * (1.35 if broke else 0.9), facing, 11.0, 0.9, true, true)
+	_on_strike_landed(true)
+
+
+## 패링 성공: 공격자는 크게 휘청, 나는 반격 일격 준비.
+func _parry(attacker: Brawler) -> void:
+	_parry_ok = false
+	_counter = 1.2
+	_guard_flash = 1.0
+	gain_xp(10.0)
+	clash.emit(self, attacker, "parry")
+	var to: Vector3 = attacker.global_position - global_position
+	to.y = 0.0
+	if to.length() < 4.5:
+		attacker._cancel_action()
+		if attacker._special_timer > 0.0:
+			attacker._special_timer = 0.0
+			attacker._body_root.rotation.y = 0.0
+			attacker._weapon_reset()
+		attacker._stun = maxf(attacker._stun, 0.95)
+		attacker._flash = 1.0
+		attacker._knockback = to.normalized() * 5.0 if to.length() > 0.05 else Vector3.ZERO
+
+
 # --- 특수기 ---
 
 func _begin_special() -> void:
 	var info: Array = SPECIALS[data.weapon_kind]
-	_special_cd = info[1]
+	_special_cd = (info[1] as float) * (mods["spcd"] as float)
 	_special_timer = info[3]
 	_special_tick = 0.0
 	_special_count = 0
@@ -448,9 +697,9 @@ func _special_update(delta: float, move_dir: Vector3) -> Vector3:
 				_special_tick = 0.25
 				_special_count += 1
 				var last := _special_count == 3
-				arena.spawn_slash(global_position, facing, 2.9, 360.0, data.aura_color, 1.0, last)
+				arena.spawn_slash(global_position, facing, 2.9 * rng_mult(), 360.0, data.aura_color, 1.0, last)
 				Sfx.play("swing_heavy", global_position, -4.0)
-				_hit_circle(2.9, data.base_damage * (0.75 if last else 0.45), data.knockback_power * (1.4 if last else 0.25), 0.4, last, false)
+				_hit_circle(2.9 * rng_mult(), dmg() * (0.75 if last else 0.45), data.knockback_power * (1.4 if last else 0.25), 0.4, last, false)
 				if last:
 					arena.spawn_shockwave(global_position, 3.2, data.aura_color)
 		"spear":
@@ -462,8 +711,8 @@ func _special_update(delta: float, move_dir: Vector3) -> Vector3:
 				var last2 := _special_count == 5
 				_weapon_swing()
 				Sfx.play("swing", global_position, -4.0)
-				arena.spawn_thrust(global_position, facing, data.attack_range + 0.8, data.aura_color, last2)
-				_hit_line(data.attack_range + 0.8, 0.9, data.base_damage * (0.9 if last2 else 0.4), data.knockback_power * (1.7 if last2 else 0.15), 0.35, last2)
+				arena.spawn_thrust(global_position, facing, data.attack_range * rng_mult() + 0.8, data.aura_color, last2)
+				_hit_line(data.attack_range * rng_mult() + 0.8, 0.9, dmg() * (0.9 if last2 else 0.4), data.knockback_power * (1.7 if last2 else 0.15), 0.35, last2)
 		"twin_blade":
 			# 칼바람 난무: 앞으로 짧게 파고든 뒤 주변을 여섯 번 난도질, 마지막에 띄운다.
 			if _special_count == 0 and _special_timer > 0.55:
@@ -476,7 +725,7 @@ func _special_update(delta: float, move_dir: Vector3) -> Vector3:
 				_weapon_swing()
 				Sfx.play("swing", global_position, -6.0)
 				arena.spawn_slash(global_position, facing.rotated(Vector3.UP, randf_range(-1.2, 1.2)), 2.2, 160.0, data.aura_color, _swing_dir, last3)
-				_hit_circle(2.3, data.base_damage * (1.1 if last3 else 0.45), data.knockback_power * (1.5 if last3 else -0.2), 0.3, last3, true)
+				_hit_circle(2.3 * rng_mult(), dmg() * (1.1 if last3 else 0.45), data.knockback_power * (1.5 if last3 else -0.2), 0.3, last3, true)
 		_:
 			pass
 	if _special_timer <= 0.0:
@@ -538,21 +787,42 @@ func _skill_sweep() -> void:
 		if side.dot(to) < 0.0:
 			side = -side
 		var dir := (facing + side * 0.8).normalized()
-		if other.apply_hit(self, data.base_damage * data.skill_damage_mult, dir, data.knockback_power * 1.3):
+		if other.apply_hit(self, dmg() * data.skill_damage_mult, dir, data.knockback_power * 1.3):
 			_on_strike_landed(true)
 
 
 ## stun: 경직 시간(이동·공격 불가). launch: 공중에 띄워 날리는 강타.
-func apply_hit(attacker: Brawler, amount: float, dir: Vector3, kb: float, stun: float = 0.3, launch: bool = false) -> bool:
+func apply_hit(attacker: Brawler, amount: float, dir: Vector3, kb: float, stun: float = 0.3, launch: bool = false, unblockable: bool = false) -> bool:
 	if not alive or _invuln > 0.0:
 		return false
+	# 막기: 앞에서 온 공격만. 막 누른 직후면 패링.
+	if guarding and attacker != null and not unblockable:
+		var to_att: Vector3 = attacker.global_position - global_position
+		to_att.y = 0.0
+		if to_att.length() < 0.2 or facing.angle_to(to_att) < deg_to_rad(GUARD_ARC_DEG * 0.5):
+			if _parry_ok and _guard_age <= PARRY_WINDOW * (mods["parry"] as float):
+				_parry(attacker)
+				return false
+			var piercing := attacker._special_timer > 0.0
+			amount *= 0.5 if piercing else (0.0 if (mods["wall"] as bool) else 0.15)
+			kb *= 0.15 if (mods["wall"] as bool) else 0.35
+			stun = 0.0
+			launch = false
+			_guard_flash = 1.0
+			clash.emit(self, attacker, "block")
 	hp = maxf(hp - amount, 0.0)
+	if attacker != null and attacker != self:
+		attacker.gain_xp(amount * 0.5)
+		if (attacker.mods["steal"] as float) > 0.0:
+			attacker.heal(amount * (attacker.mods["steal"] as float))
 	var armor := _special_timer > 0.0  # 특수기 중: 밀리지도 멈추지도 않는다
 	if not armor:
 		_knockback = dir.normalized() * kb
 		# 대검 전조 중엔 버티기(경직 없음), 그 밖엔 경직
 		if amount_interrupts() or _pending == Action.NONE or launch:
-			_stun = maxf(_stun, stun)
+			if stun > 0.0:
+				_stun = maxf(_stun, stun)
+				guarding = false
 	_flash = 1.0
 	_freeze = 0.12 if launch else 0.06
 	last_hit_big = launch
@@ -617,13 +887,16 @@ func _knock_out(attacker: Brawler) -> void:
 	_skill_timer = 0.0
 	_special_timer = 0.0
 	_stun = 0.0
+	guarding = false
+	if _guard_fx:
+		_guard_fx.visible = false
 	_strike_flash = 0.0
 	telegraph_zone.visible = false
 	_weapon_reset()
 	collision_layer = 0
 	collision_mask = 0
 	velocity = Vector3.ZERO
-	_respawn_timer = RESPAWN_DELAY
+	_respawn_timer = RESPAWN_DELAY * (mods["respawn"] as float)
 	hp_bar.visible = false
 	name_label.visible = false
 	if _react_tween:
@@ -642,7 +915,7 @@ func _knock_out(attacker: Brawler) -> void:
 func respawn(pos: Vector3) -> void:
 	global_position = pos
 	facing = (-Vector3(pos.x, 0.0, pos.z)).normalized() if pos.length() > 0.1 else Vector3.FORWARD
-	hp = data.max_hp
+	hp = max_hp()
 	alive = true
 	collision_layer = 1
 	collision_mask = 1
@@ -651,8 +924,10 @@ func respawn(pos: Vector3) -> void:
 	_stun = 0.0
 	_freeze = 0.0
 	_combo = 0
-	_invuln = RESPAWN_INVULN
-	_blink_timer = RESPAWN_INVULN
+	var inv := RESPAWN_INVULN + (1.0 if (mods["respawn"] as float) < 1.0 else 0.0)
+	_invuln = inv
+	_blink_timer = inv
+	guarding = false
 	if _ko_tween:
 		_ko_tween.kill()
 	rig.rotation = Vector3(0.0, atan2(-facing.x, -facing.z), 0.0)
@@ -667,7 +942,7 @@ func respawn(pos: Vector3) -> void:
 
 ## 처치 보상: 체력 25% 회복 + 오라 펄스.
 func on_ko_reward() -> void:
-	hp = minf(data.max_hp, hp + data.max_hp * KO_HEAL_RATIO)
+	hp = minf(max_hp(), hp + max_hp() * KO_HEAL_RATIO)
 	_aura_boost = 1.0
 	_update_hp_bar()
 
@@ -751,9 +1026,24 @@ func _ai_update(delta: float) -> Vector3:
 		_ai_target = _ai_pick_target()
 		if randf() < 0.25:
 			_ai_strafe = -_ai_strafe
-		_ai_consider_dodge()
-	if _ai_target == null or not _ai_target.alive or _stun > 0.0:
+	_ai_consider_dodge()
+		if arena.capture_enabled():
+			_ai_goal = arena.ai_goal_for(self)
+			_ai_has_goal = true
+	if _stun > 0.0:
 		return Vector3.ZERO
+	# 점령전: 가까운 적이 없으면 맡은 깃발로 간다
+	var engage := 5.5
+	if _ai_target == null or not _ai_target.alive \
+			or (_ai_has_goal and global_position.distance_to(_ai_target.global_position) > engage):
+		if not _ai_has_goal:
+			return Vector3.ZERO
+		var tg: Vector3 = _ai_goal - global_position
+		tg.y = 0.0
+		if tg.length() < 0.8:
+			return Vector3.ZERO
+		facing = _turn_toward(facing, tg.normalized(), delta, 9.0)
+		return tg.normalized()
 
 	var to: Vector3 = _ai_target.global_position - global_position
 	to.y = 0.0
@@ -772,6 +1062,11 @@ func _ai_update(delta: float) -> Vector3:
 		move = dir.cross(Vector3.UP) * _ai_strafe * 0.5
 
 	var aligned := facing.angle_to(dir)
+	# 막고 있는 적에게는 잡기
+	if _ai_target.guarding and _grab_cd <= 0.0 and dist < GRAB_REACH + 0.3 \
+			and randf() < 4.0 * delta * GameState.ai_tuning().x:
+		start_grab()
+		return move
 	if _attack_cd <= 0.0 and dist <= data.attack_range + 0.2 \
 			and aligned < deg_to_rad(data.attack_arc_deg) * 0.4 and randf() < 6.0 * delta * GameState.ai_tuning().x:
 		start_attack()
@@ -835,13 +1130,37 @@ func _ai_pick_target() -> Brawler:
 	return best
 
 
+func _ai_wants_guard(delta: float) -> bool:
+	if _ai_guard_delay >= 0.0:
+		_ai_guard_delay -= delta
+		if _ai_guard_delay < 0.0:
+			_ai_guard_hold = randf_range(0.35, 0.7)
+	if _ai_guard_hold > 0.0:
+		_ai_guard_hold -= delta
+		return true
+	return false
+
+
 func _ai_consider_dodge() -> void:
-	if _dash_cd > 0.0 or _pending != Action.NONE:
+	if _pending != Action.NONE or guarding or _ai_guard_delay >= 0.0:
 		return
 	for other: Brawler in arena.fighters:
 		if other == self or other.team == team or not other.is_threatening(self):
 			continue
-		if randf() < GameState.ai_tuning().y:
+		var key := other.get_instance_id()
+		if _ai_seen.get(key, -1) == other.act_serial:
+			continue  # 이 전조에는 이미 반응함
+		_ai_seen[key] = other.act_serial
+		var g := GameState.ai_guard()
+		var r := randf()
+		if r < g.y:
+			# 패링: 공격이 들어오기 직전에 막기를 누른다
+			_ai_guard_delay = maxf(other._windup_timer - 0.1, 0.0)
+			return
+		if r < g.y + g.x:
+			_ai_guard_delay = 0.0
+			return
+		if _dash_cd <= 0.0 and randf() < GameState.ai_tuning().y * 0.6:
 			var away: Vector3 = global_position - other.global_position
 			away.y = 0.0
 			var side := away.cross(Vector3.UP).normalized() * (1.0 if randf() < 0.5 else -1.0)
@@ -936,7 +1255,11 @@ func _animate_body(delta: float) -> void:
 	var arm_target := sw * 0.8
 	if _pending != Action.NONE or (_swing_tween != null and _swing_tween.is_running()) or _skill_timer > 0.0 or _special_timer > 0.0:
 		arm_target = 1.4
+	if guarding:
+		arm_target = 1.2
 	_arm_r.rotation.x = lerpf(_arm_r.rotation.x, arm_target, minf(1.0, delta * 20.0))
+	if _pending == Action.GRAB or guarding:
+		_arm_l.rotation.x = lerpf(_arm_l.rotation.x, 1.4 if _pending == Action.GRAB else 1.0, minf(1.0, delta * 25.0))
 	# 장난감처럼 뻣뻣하게 깡총깡총 + 좌우로 뒤뚱
 	_body_root.position.y = absf(sin(_anim_phase)) * 0.1 if moving else 0.0
 	var rock := sin(_anim_phase) * 0.05 if moving else 0.0
@@ -956,7 +1279,7 @@ func _show_telegraph(line: bool) -> void:
 func _update_hp_bar() -> void:
 	if _hp_fill == null:
 		return
-	var ratio := clampf(hp / maxf(data.max_hp, 1.0), 0.0, 1.0)
+	var ratio := clampf(hp / maxf(max_hp(), 1.0), 0.0, 1.0)
 	_hp_fill.scale = Vector3(maxf(ratio, 0.001), 1.0, 1.0)
 	_hp_fill.position.x = -0.5 * (1.0 - ratio)
 
@@ -1093,6 +1416,22 @@ func _build_visuals() -> void:
 
 	telegraph_zone = _build_telegraph()
 	rig.add_child(telegraph_zone)
+
+	# 막기 표시: 몸 앞의 반투명 방패막
+	var gq := BoxMesh.new()
+	gq.size = Vector3(1.0, 1.1, 0.06)
+	_guard_mat = StandardMaterial3D.new()
+	_guard_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_guard_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_guard_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_guard_mat.albedo_color = Color(0.5, 0.7, 1.0, 0.4)
+	_guard_fx = MeshInstance3D.new()
+	_guard_fx.mesh = gq
+	_guard_fx.material_override = _guard_mat
+	_guard_fx.position = Vector3(0.0, 0.8, -0.62)
+	_guard_fx.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_guard_fx.visible = false
+	rig.add_child(_guard_fx)
 
 	# 발밑 오라: 부드러운 빛 링(가산 합성)
 	var disc := PlaneMesh.new()

@@ -88,9 +88,9 @@ func _pulse(final: bool) -> void:
 		var out: Vector3 = to.normalized() if to.length() > 0.05 else dir
 		var ok := false
 		if final:
-			ok = other.apply_hit(b, b.data.base_damage * 1.2, out, b.data.knockback_power * 1.3, 0.6, true)
+			ok = other.apply_hit(b, b.dmg() * 1.2, out, b.data.knockback_power * 1.3, 0.6, true)
 		else:
-			ok = other.apply_hit(b, b.data.base_damage * 0.3, -out + dir * 0.6, 4.0, 0.3, false)
+			ok = other.apply_hit(b, b.dmg() * 0.3, -out + dir * 0.6, 4.0, 0.3, false)
 		if ok:
 			hits += 1
 	if hits > 0 and b.is_player:

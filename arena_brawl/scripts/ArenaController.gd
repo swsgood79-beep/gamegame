@@ -4,8 +4,8 @@ extends Node3D
 
 ## 사각 광장의 반폭(x)·반깊이(z). 캐릭터는 이 안에서만 움직인다.
 const ARENA_HALF := Vector2(11.0, 6.6)  # 가로로 넓혀 두 팀 출발 진영 사이를 벌렸다
-const MATCH_TIME := 99.0
-const NIGHT_AT := 25.0
+const MATCH_TIME := 120.0
+const NIGHT_AT := 30.0
 const KO_POINTS := 100
 const STREAK_BONUS := 25
 const LEADER_BONUS := 50
@@ -16,6 +16,15 @@ const TEAM_COLORS := [Color(0.3, 0.6, 1.0), Color(1.0, 0.3, 0.25)]
 ## 두 팀 앞줄 사이는 약 15.6m.
 const FORMATION := [Vector2(7.8, 0.0), Vector2(7.8, -4.0), Vector2(7.8, 4.0), Vector2(9.9, -2.0), Vector2(9.9, 2.0), Vector2(9.9, -5.4)]
 const COUNTDOWN_FROM := 5
+## 점령전: 깃발 3개(가·나·다). 진영 앞 두 개와 성문 앞 가운데 하나.
+const FLAGS := [Vector3(-6.0, 0.0, -2.6), Vector3(0.0, 0.0, 1.6), Vector3(6.0, 0.0, -2.6)]
+const FLAG_NAMES := ["가", "나", "다"]
+const CAPTURE_R := 2.3
+const CAPTURE_RATE := 0.3       # 1명 우세일 때 초당 진행(최대 3명분)
+const FLAG_POINTS := 10         # 점령한 깃발 하나당 초당 팀 점수(밤에는 2배)
+const CAPTURE_BONUS := 50       # 점령 순간 깃발 안에 있던 사람마다 개인 점수
+const KO_XP := 35.0
+const CAPTURE_XP := 30.0
 const INTRO_TEAM_TIME := 2.6
 const INTRO_WIDE_TIME := 3.2
 
@@ -65,6 +74,22 @@ var _match_over := false
 
 # HUD
 var _timer_label: Label
+var _flag_prog: Array[float] = [0.0, 0.0, 0.0]   # -1 = 청팀 완전 점령, +1 = 홍팀
+var _flag_owner: Array[int] = [-1, -1, -1]
+var _flag_tick := 0.0
+var team_bonus: Array[int] = [0, 0]      # 깃발로 얻은 팀 점수
+var _flag_ring_mats: Array[StandardMaterial3D] = []
+var _flag_fill: Array[MeshInstance3D] = []
+var _flag_fill_mats: Array[StandardMaterial3D] = []
+var _flag_cloth: Array[MeshInstance3D] = []
+var _flag_cloth_mats: Array[StandardMaterial3D] = []
+var _flag_hud: Array[Label] = []
+var _lv_label: Label
+var _up_panel: PanelContainer
+var _up_title: Label
+var _up_buttons: Array[Button] = []
+var _up_options: Array = []
+var _up_pending := 0
 var _team_labels: Array[Label] = []
 var _phase_label: Label
 var _rank_label: RichTextLabel
@@ -93,6 +118,7 @@ func _ready() -> void:
 	_build_environment()
 	_build_camera()
 	_build_arena()
+	_build_flags()
 	_build_hud()
 	_spawn_fighters()
 	if player:
@@ -109,12 +135,15 @@ func _process(delta: float) -> void:
 		time_left = maxf(time_left - delta, 0.0)
 		if not is_night and time_left <= NIGHT_AT:
 			_enter_night_phase()
+			_show_banner("밤이 되었다 · 이제 깃발 점수 2배!", Color(0.75, 0.8, 1.0))
+		_update_flags(delta)
 		if time_left <= 0.0:
 			_end_match()
 	_update_camera(delta)
 	_update_hud()
 	if player:
 		Sfx.listener = player.global_position
+		_poll_upgrade_keys()
 
 
 ## B안 낮은 쿼터뷰: 대각선 위에서 플레이어를 부드럽게 따라간다(광장 밖으로는 덜 나가게 제한).
@@ -137,6 +166,260 @@ func _update_camera(delta: float) -> void:
 	if _shake > 0.0:
 		_shake = move_toward(_shake, 0.0, delta * 2.5)
 		camera.position += Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * _shake * 0.3
+
+
+# ---------------------------------------------------------------------------
+# 점령전 깃발
+# ---------------------------------------------------------------------------
+
+func capture_enabled() -> bool:
+	return true
+
+
+func _build_flags() -> void:
+	for i in FLAGS.size():
+		var pos: Vector3 = FLAGS[i]
+		var n := _node(self, pos)
+		# 바닥 고리 + 진행 원판
+		var ring := PlaneMesh.new()
+		ring.size = Vector2(CAPTURE_R * 2.3, CAPTURE_R * 2.3)
+		var rm := StandardMaterial3D.new()
+		rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		rm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		rm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		rm.albedo_texture = PixelTex.ring_glow()
+		var rmi := _place_mesh(ring, Vector3(0.0, 0.025, 0.0), rm, n)
+		rmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_flag_ring_mats.append(rm)
+		var disc := CylinderMesh.new()
+		disc.top_radius = CAPTURE_R
+		disc.bottom_radius = CAPTURE_R
+		disc.height = 0.01
+		disc.radial_segments = 40
+		var fm := StandardMaterial3D.new()
+		fm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		fm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		var fmi := _place_mesh(disc, Vector3(0.0, 0.015, 0.0), fm, n)
+		fmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_flag_fill.append(fmi)
+		_flag_fill_mats.append(fm)
+		# 깃대 + 받침돌 + 깃발(진행에 따라 올라간다)
+		_box(Vector3(0.6, 0.25, 0.6), Vector3(0.0, 0.12, 0.0), _mat_curb, n)
+		_box(Vector3(0.1, 3.0, 0.1), Vector3(0.0, 1.5, 0.0), _mat_dark_wood, n)
+		var cm := StandardMaterial3D.new()
+		cm.albedo_color = Color(0.9, 0.85, 0.65)
+		cm.emission_enabled = true
+		cm.emission = Color(0.0, 0.0, 0.0)
+		var cloth := _box(Vector3(0.04, 0.6, 0.95), Vector3(0.0, 1.0, 0.5), cm, n)
+		_flag_cloth.append(cloth)
+		_flag_cloth_mats.append(cm)
+		var lbl := Label3D.new()
+		lbl.text = FLAG_NAMES[i]
+		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		lbl.font_size = 72
+		lbl.outline_size = 14
+		lbl.pixel_size = 0.008
+		lbl.position = Vector3(0.0, 3.5, 0.0)
+		n.add_child(lbl)
+
+
+func _flag_count(i: int) -> Array[int]:
+	var c: Array[int] = [0, 0]
+	var pos: Vector3 = FLAGS[i]
+	for b: Brawler in fighters:
+		if b.alive and Vector2(b.global_position.x - pos.x, b.global_position.z - pos.z).length() <= CAPTURE_R:
+			c[b.team] += 1
+	return c
+
+
+func _update_flags(delta: float) -> void:
+	for i in FLAGS.size():
+		var c := _flag_count(i)
+		var diff := c[0] - c[1]
+		var p := _flag_prog[i]
+		if diff != 0:
+			# 사람이 더 많은 팀 쪽으로(청팀 = -1, 홍팀 = +1)
+			p += (-1.0 if diff > 0 else 1.0) * CAPTURE_RATE * minf(absf(diff), 3.0) * delta
+		elif c[0] == 0:
+			# 아무도 없으면 원래 주인 쪽으로 천천히 되돌아감
+			var rest := 0.0 if _flag_owner[i] < 0 else (-1.0 if _flag_owner[i] == 0 else 1.0)
+			p = move_toward(p, rest, 0.08 * delta)
+		p = clampf(p, -1.0, 1.0)
+		_flag_prog[i] = p
+		var o := _flag_owner[i]
+		if p <= -1.0 and o != 0:
+			_capture(i, 0)
+		elif p >= 1.0 and o != 1:
+			_capture(i, 1)
+		elif o == 0 and p > 0.0 or o == 1 and p < 0.0:
+			_flag_owner[i] = -1
+			_show_banner("%s 깃발을 %s이 빼앗겼다!" % [FLAG_NAMES[i], TEAM_NAMES[o]], (TEAM_COLORS[1 - o] as Color).lerp(Color.WHITE, 0.3))
+		_update_flag_visual(i)
+	# 1초마다 점령 점수
+	_flag_tick += delta
+	if _flag_tick >= 1.0:
+		_flag_tick -= 1.0
+		for i in FLAGS.size():
+			if _flag_owner[i] >= 0:
+				team_bonus[_flag_owner[i]] += FLAG_POINTS * (2 if is_night else 1)
+
+
+func _capture(i: int, t: int) -> void:
+	_flag_owner[i] = t
+	var col: Color = TEAM_COLORS[t]
+	_show_banner("%s이 %s 깃발 점령!" % [TEAM_NAMES[t], FLAG_NAMES[i]], col.lerp(Color.WHITE, 0.3))
+	Sfx.play("crown", FLAGS[i], -2.0, 0.0)
+	spawn_shockwave(FLAGS[i], CAPTURE_R * 1.3, col)
+	_burst(FLAGS[i] + Vector3(0.0, 2.6, 0.0), col.lerp(Color.WHITE, 0.4), 24, 0.1, 6.0, 6.0, 0.8, 180.0)
+	var pos: Vector3 = FLAGS[i]
+	for b: Brawler in fighters:
+		if b.alive and b.team == t and Vector2(b.global_position.x - pos.x, b.global_position.z - pos.z).length() <= CAPTURE_R:
+			b.score += CAPTURE_BONUS
+			b.gain_xp(CAPTURE_XP)
+	_update_leader()
+
+
+func _update_flag_visual(i: int) -> void:
+	var p := _flag_prog[i]
+	var o := _flag_owner[i]
+	var neutral := Color(0.9, 0.85, 0.65)
+	var lean_col: Color = neutral if absf(p) < 0.01 else (TEAM_COLORS[0 if p < 0.0 else 1] as Color)
+	var own_col: Color = neutral if o < 0 else (TEAM_COLORS[o] as Color)
+	var c := _flag_count(i)
+	var contested := c[0] > 0 and c[1] > 0
+	var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() / 90.0) if contested else 1.0
+	_flag_ring_mats[i].albedo_color = own_col.lerp(Color.WHITE, 0.2) * Color(1.4 * pulse, 1.4 * pulse, 1.4 * pulse, 1.0)
+	var k := maxf(absf(p), 0.001)
+	_flag_fill[i].scale = Vector3(k, 1.0, k)
+	_flag_fill_mats[i].albedo_color = Color(lean_col.r, lean_col.g, lean_col.b, 0.28)
+	_flag_cloth[i].position.y = 0.6 + 2.1 * absf(p)
+	_flag_cloth_mats[i].albedo_color = lean_col
+	_flag_cloth_mats[i].emission = own_col * (0.6 if o >= 0 else 0.0)
+
+
+## AI가 갈 깃발: 우리 팀 것이 아닌 가까운 깃발 우선, 사람마다 조금씩 다른 자리.
+func ai_goal_for(b: Brawler) -> Vector3:
+	var best := 0
+	var best_cost := INF
+	for i in FLAGS.size():
+		var pos: Vector3 = FLAGS[i]
+		var cost := b.global_position.distance_to(pos) * 0.6 + randf() * 4.0
+		if _flag_owner[i] == b.team and absf(_flag_prog[i]) > 0.95:
+			cost += 9.0  # 이미 안전한 우리 깃발은 덜 간다
+		if cost < best_cost:
+			best_cost = cost
+			best = i
+	var h := float(b.get_instance_id() % 997) / 997.0 * TAU
+	return (FLAGS[best] as Vector3) + Vector3(cos(h), 0.0, sin(h)) * 1.1
+
+
+# ---------------------------------------------------------------------------
+# 레벨 업 / 공방 연출
+# ---------------------------------------------------------------------------
+
+func _on_leveled_up(b: Brawler) -> void:
+	_burst(b.global_position + Vector3(0.0, 0.3, 0.0), Color(1.0, 0.85, 0.35), 20, 0.08, 5.0, -3.0, 0.9, 25.0)
+	popup_text(b.global_position + Vector3(0.0, 2.6, 0.0), "레벨 업! Lv%d" % b.level, Color(1.0, 0.85, 0.35), 1.0)
+	if b.is_player:
+		Sfx.play("levelup", null, -2.0, 0.0)
+		_up_pending += 1
+		if not _up_panel.visible:
+			_show_upgrade_choice()
+	else:
+		var opts := b.upgrade_options(1)
+		if not opts.is_empty():
+			b.apply_upgrade(opts[0])
+
+
+func _show_upgrade_choice() -> void:
+	if _up_pending <= 0 or player == null:
+		_up_panel.visible = false
+		return
+	_up_options = player.upgrade_options(3)
+	if _up_options.is_empty():
+		_up_pending = 0
+		_up_panel.visible = false
+		return
+	_up_title.text = "레벨 업! 강화를 고르세요 (1 · 2 · 3 키 또는 클릭)"
+	for i in _up_buttons.size():
+		var btn := _up_buttons[i]
+		btn.visible = i < _up_options.size()
+		if btn.visible:
+			var info: Array = Brawler.UPGRADES[_up_options[i]]
+			btn.text = "%d. %s\n%s" % [i + 1, info[0], info[1]]
+	_up_panel.visible = true
+
+
+func _pick_upgrade(i: int) -> void:
+	if not _up_panel.visible or i >= _up_options.size() or player == null:
+		return
+	var id: String = _up_options[i]
+	player.apply_upgrade(id)
+	popup_text(player.global_position + Vector3(0.0, 2.4, 0.0), Brawler.UPGRADES[id][0], Color(0.6, 1.0, 0.7), 0.8)
+	Sfx.play("crown", null, -4.0, 0.0)
+	_up_pending -= 1
+	_up_panel.visible = false
+	_show_upgrade_choice()
+
+
+func _poll_upgrade_keys() -> void:
+	if not _up_panel.visible:
+		return
+	for i in 3:
+		if Input.is_action_just_pressed("pick%d" % (i + 1)):
+			_pick_upgrade(i)
+			return
+
+
+func _on_clash(b: Brawler, other: Brawler, kind: String) -> void:
+	var mid := b.global_position + Vector3(0.0, 1.0, 0.0)
+	if other != null:
+		mid = (b.global_position + other.global_position) * 0.5 + Vector3(0.0, 1.0, 0.0)
+	var involved := b.is_player or (other != null and other.is_player)
+	match kind:
+		"block":
+			Sfx.play("block", b.global_position, -2.0)
+			_burst(mid, Color(0.7, 0.85, 1.0), 8, 0.06, 6.0, 4.0, 0.25, 70.0)
+			if involved:
+				popup_text(b.global_position + Vector3(0.0, 2.2, 0.0), "막기", Color(0.7, 0.85, 1.0), 0.6)
+		"parry":
+			Sfx.play("parry", b.global_position, 0.0)
+			_burst(mid, Color(1.0, 1.0, 0.85), 26, 0.08, 9.0, 2.0, 0.45, 180.0)
+			spawn_shockwave(b.global_position, 2.2, Color(1.0, 0.95, 0.7))
+			popup_text(b.global_position + Vector3(0.0, 2.4, 0.0), "간파!", Color(1.0, 0.9, 0.4), 1.3)
+			if involved:
+				hit_stop(0.22, 0.08)
+				screen_flash(0.22)
+				shake(0.4)
+		"guard_break":
+			popup_text(mid + Vector3(0.0, 1.2, 0.0), "가드 브레이크!", Color(1.0, 0.55, 0.2), 1.2)
+			Sfx.play("smash", b.global_position, 0.0)
+		"throw":
+			popup_text(mid + Vector3(0.0, 1.2, 0.0), "던지기!", Color(1.0, 0.8, 0.5), 1.0)
+		"whiff":
+			if involved:
+				popup_text(b.global_position + Vector3(0.0, 2.2, 0.0), "헛잡기", Color(0.7, 0.7, 0.7), 0.7)
+		"counter":
+			popup_text(b.global_position + Vector3(0.0, 2.4, 0.0), "반격!", Color(1.0, 0.4, 0.3), 1.2)
+
+
+func popup_text(pos: Vector3, text: String, color: Color, size_k: float) -> void:
+	var l := Label3D.new()
+	l.text = text
+	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	l.no_depth_test = true
+	l.font_size = int(54 * size_k)
+	l.outline_size = 12
+	l.pixel_size = 0.007
+	l.modulate = color
+	add_child(l)
+	l.global_position = pos
+	l.scale = Vector3.ONE * 0.5
+	var tw := l.create_tween()
+	tw.tween_property(l, "scale", Vector3.ONE, 0.14).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(l, "position:y", pos.y + 0.5, 0.6)
+	tw.parallel().tween_property(l, "modulate:a", 0.0, 0.4).set_delay(0.25)
+	tw.tween_callback(l.queue_free)
 
 
 ## 항공 연출 카메라. 팀 훑기는 진영 위 높은 곳에서 대열을 따라 쫙 미끄러지고,
@@ -190,7 +473,12 @@ func _setup_input() -> void:
 	_add_action("attack", [_key(KEY_J), _mouse(MOUSE_BUTTON_LEFT)])
 	_add_action("skill", [_key(KEY_K), _mouse(MOUSE_BUTTON_RIGHT)])
 	_add_action("special", [_key(KEY_L), _key(KEY_E)])
-	_add_action("dash", [_key(KEY_SPACE), _key(KEY_SHIFT)])
+	_add_action("dash", [_key(KEY_SPACE)])
+	_add_action("guard", [_key(KEY_Q), _key(KEY_I), _key(KEY_SHIFT)])
+	_add_action("grab", [_key(KEY_F), _key(KEY_U)])
+	_add_action("pick1", [_key(KEY_1)])
+	_add_action("pick2", [_key(KEY_2)])
+	_add_action("pick3", [_key(KEY_3)])
 	_add_action("restart", [_key(KEY_R)])
 	_add_action("pause", [_key(KEY_ESCAPE), _key(KEY_P)])
 
@@ -646,6 +934,8 @@ func _spawn_fighters() -> void:
 		b.facing = Vector3(1.0 if b.team == 0 else -1.0, 0.0, 0.0)
 		b.knocked_out.connect(_on_knocked_out)
 		b.damaged.connect(_on_damaged)
+		b.leveled_up.connect(_on_leveled_up)
+		b.clash.connect(_on_clash)
 		fighters.append(b)
 		if b.is_player:
 			player = b
@@ -658,7 +948,7 @@ func formation_position(team: int, slot: int) -> Vector3:
 
 
 func team_score(team: int) -> int:
-	var total := 0
+	var total := team_bonus[team]
 	for b: Brawler in fighters:
 		if b.team == team:
 			total += b.score
@@ -704,6 +994,7 @@ func _on_knocked_out(victim: Brawler, attacker: Brawler) -> void:
 		attacker.streak += 1
 		attacker.ko_count += 1
 		attacker.on_ko_reward()
+		attacker.gain_xp(KO_XP)
 		msg = "%s ▶ %s  KO!  +%d" % [attacker.data.display_name, victim.data.display_name, pts]
 		if attacker.streak >= 2:
 			msg += "   %d연속 처치!" % attacker.streak
@@ -1114,7 +1405,7 @@ func _build_hud() -> void:
 	panel.add_child(_rank_label)
 
 	_banner_label = _label(28, HORIZONTAL_ALIGNMENT_CENTER)
-	_anchor(_banner_label, 0, 0, 1, 0, 0, 100, 0, 140)
+	_anchor(_banner_label, 0, 0, 1, 0, 0, 124, 0, 164)
 	_banner_label.modulate.a = 0.0
 	root.add_child(_banner_label)
 
@@ -1127,8 +1418,43 @@ func _build_hud() -> void:
 	_anchor(_cd_label, 1, 1, 1, 1, -760, -64, -16, -38)
 	root.add_child(_cd_label)
 
+	# 깃발 상태(타이머 아래)
+	for i in FLAGS.size():
+		var fl := _label(26, HORIZONTAL_ALIGNMENT_CENTER)
+		fl.text = "[" + FLAG_NAMES[i] + "]"
+		_anchor(fl, 0.5, 0, 0.5, 0, -150 + i * 100, 86, -50 + i * 100, 118)
+		root.add_child(fl)
+		_flag_hud.append(fl)
+
+	_lv_label = _label(18, HORIZONTAL_ALIGNMENT_LEFT)
+	_anchor(_lv_label, 0, 1, 0, 1, 16, -64, 520, -38)
+	root.add_child(_lv_label)
+
+	# 레벨 업 강화 선택(게임은 멈추지 않는다: 1·2·3 키 또는 클릭)
+	_up_panel = PanelContainer.new()
+	_up_panel.add_theme_stylebox_override("panel", panel_style(0.9))
+	_anchor(_up_panel, 0.5, 1, 0.5, 1, -420, -250, 420, -80)
+	_up_panel.visible = false
+	root.add_child(_up_panel)
+	var ub := VBoxContainer.new()
+	ub.add_theme_constant_override("separation", 8)
+	_up_panel.add_child(ub)
+	_up_title = _label(22, HORIZONTAL_ALIGNMENT_CENTER)
+	_up_title.modulate = Color(1.0, 0.85, 0.4)
+	ub.add_child(_up_title)
+	var urow := HBoxContainer.new()
+	urow.add_theme_constant_override("separation", 10)
+	urow.alignment = BoxContainer.ALIGNMENT_CENTER
+	ub.add_child(urow)
+	for i in 3:
+		var btn := make_button("", _pick_upgrade.bind(i), 16)
+		btn.custom_minimum_size = Vector2(250, 64)
+		btn.focus_mode = Control.FOCUS_NONE
+		urow.add_child(btn)
+		_up_buttons.append(btn)
+
 	var hint := _label(16, HORIZONTAL_ALIGNMENT_CENTER)
-	hint.text = "WASD 이동 · J/좌클릭 공격(연타 3단 콤보) · K/우클릭 돌진 베기 · L/E 특수기 · Space 회피 · ESC 일시정지"
+	hint.text = "WASD 이동 · J 공격(연타 콤보) · K 돌진 베기 · L/E 특수기 · Q/Shift 막기(누르는 순간 패링) · F 잡기 · Space 회피 · ESC"
 	hint.modulate = Color(1.0, 1.0, 1.0, 0.8)
 	_anchor(hint, 0, 1, 1, 1, 0, -32, 0, -8)
 	root.add_child(hint)
@@ -1213,6 +1539,26 @@ func _update_hud() -> void:
 		_phase_label.text = "J · 클릭 · Enter: 연출 건너뛰기" if _intro_shot >= 0 else "양 진영 준비"
 	else:
 		_phase_label.text = "밤 · 등불 난전" if is_night else "낮 · 해 질 녘까지 %d초" % maxi(0, ceili(time_left - NIGHT_AT))
+	for i in _flag_hud.size():
+		var o := _flag_owner[i]
+		var lean := _flag_prog[i]
+		var col := Color(0.9, 0.85, 0.65)
+		if o >= 0:
+			col = (TEAM_COLORS[o] as Color).lerp(Color.WHITE, 0.25)
+		elif absf(lean) > 0.05:
+			col = (TEAM_COLORS[0 if lean < 0.0 else 1] as Color).lerp(Color(0.9, 0.85, 0.65), 0.55)
+		_flag_hud[i].modulate = col
+		_flag_hud[i].text = "[" + FLAG_NAMES[i] + "]" + ("" if o >= 0 or absf(lean) < 0.05 else " %d%%" % roundi(absf(lean) * 100.0))
+	if player:
+		var lv := "Lv %d" % player.level
+		lv += "  (최대)" if player.level >= Brawler.MAX_LEVEL else "  경험치 %d%%" % roundi(player.xp_ratio() * 100.0)
+		if _up_pending > 0:
+			lv += "   ▶ 강화 선택 대기 %d" % _up_pending
+		if player.guarding:
+			lv += "   [막는 중]"
+		if player._counter > 0.0:
+			lv += "   반격 준비!"
+		_lv_label.text = lv
 	_team_labels[0].text = "청팀 %d" % team_score(0)
 	_team_labels[1].text = "%d 홍팀" % team_score(1)
 
@@ -1328,6 +1674,10 @@ func _show_results(ranked: Array[Brawler], winner_team: int, new_best: bool) -> 
 	var score_line := _label(26, HORIZONTAL_ALIGNMENT_CENTER)
 	score_line.text = "청팀 %d  :  %d 홍팀" % [team_score(0), team_score(1)]
 	box.add_child(score_line)
+	var bd := _label(16, HORIZONTAL_ALIGNMENT_CENTER)
+	bd.text = "깃발 점수  청팀 %d · 홍팀 %d   |   KO 점수  청팀 %d · 홍팀 %d" % [team_bonus[0], team_bonus[1], team_score(0) - team_bonus[0], team_score(1) - team_bonus[1]]
+	bd.modulate = Color(0.85, 0.85, 0.85)
+	box.add_child(bd)
 	if new_best:
 		var nb := _label(20, HORIZONTAL_ALIGNMENT_CENTER)
 		nb.text = "최고 점수 갱신! %d점" % player.score

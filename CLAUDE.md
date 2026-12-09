@@ -93,4 +93,5 @@ npx cap sync
 - 흐름: `Menu.tscn`(MenuController: 제목·경기 준비·꾸미기) → `Main.tscn`(ArenaController: 맵·조명·매치·HUD·일시정지·결과) → 메뉴.
 - 6 대 6 팀전: 양 끝 진형 → 항공 연출(`_intro_cut`: 청팀 훑기 → 전체 무빙샷 → 홍팀 훑기) → 5초 카운트다운 → "돌격!". `Brawler.team`(0 청팀=플레이어, 1 홍팀)으로 아군 판정 제외, 팀 점수 합으로 승패.
 - 직업 4종(장군·창술사·자객·도사 = 무기) 선택 화면, 3단 콤보(경직·띄우기), 무기별 특수기 L/E(`Brawler.SPECIALS`, 부채 회오리는 `Tornado.gd`), 베기 궤적·충격파·히트스톱.
+- 공방 상성: 막기(Q/Shift, 누른 순간 0.18초 = 간파 → 반격) · 잡기(F, 막는 적 가드 브레이크) · 공격. Brawler `clash` 시그널로 연출. 120초 점령전(깃발 가·나·다, `team_bonus`, 밤 2배) + 경기 중 레벨 1~5와 강화 3택(`Brawler.UPGRADES`, 1/2/3 키).
 - `FighterData.gd`(Resource, `look` = 외형) · `Brawler.gd`(CharacterBody3D, 스킨 아틀라스 상자 몸) · `Appearance.gd`(꾸미기 목록) · `GameState.gd`(정적 상태 + `user://profile.cfg`) · `Sfx.gd`(코드 합성 소리) · `PixelTex.gd`(도트 텍스처, `skin(look)` 128px 아틀라스).

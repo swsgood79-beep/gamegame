@@ -180,7 +180,7 @@ func _build_title() -> void:
 	var title := _label("성문 광장 난투", 64)
 	title.modulate = Color(1.0, 0.85, 0.45)
 	_title_screen.add_child(title)
-	_title_screen.add_child(_label("청팀 6 vs 홍팀 6 · 99초 KO 팀 난투", 22))
+	_title_screen.add_child(_label("청팀 6 vs 홍팀 6 · 120초 깃발 점령 + KO 팀 난투", 22))
 	_record_label = _label("", 18)
 	_record_label.modulate = Color(0.8, 0.8, 0.8)
 	_title_screen.add_child(_record_label)
@@ -529,7 +529,7 @@ func _build_class() -> void:
 		outer.add_child(row)
 		_class_bars.append(bar)
 
-	var keys := _label("J 공격(연타 3단 콤보) · K 돌진 베기 · L/E 특수기 · Space 회피", 15)
+	var keys := _label("J 공격(연타 콤보) · K 돌진 베기 · L/E 특수기 · Q/Shift 막기(누르는 순간 패링) · F 잡기 · Space 회피 · 1/2/3 강화 선택", 15)
 	keys.modulate = Color(0.75, 0.75, 0.75)
 	outer.add_child(keys)
 
