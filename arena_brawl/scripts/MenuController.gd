@@ -102,7 +102,7 @@ func _build_world() -> void:
 	_preview.is_player = true
 	add_child(_preview)
 	_preview.position = Vector3(1.1, 0.0, 0.0)
-	_spin = -0.5
+	_spin = PI - 0.5  # 앞(-Z)이 카메라 쪽을 보도록 반 바퀴 돌린 상태에서 시작
 	_hide_preview_labels()
 
 
