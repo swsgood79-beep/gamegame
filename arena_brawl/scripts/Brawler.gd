@@ -530,6 +530,17 @@ func _ai_update(delta: float) -> Vector3:
 	return move.normalized() if move.length() > 1.0 else move
 
 
+## 카운트다운 중 자기 팀 시점이 비칠 때: 무기를 한 번 휘두르며 폴짝 뛰는 기합 동작.
+func battle_cry(delay: float) -> void:
+	if rig == null:
+		return
+	var tw := create_tween()
+	tw.tween_interval(delay)
+	tw.tween_callback(_weapon_swing)
+	tw.tween_property(rig, "position:y", 0.28, 0.12).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(rig, "position:y", 0.0, 0.16).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+
+
 ## "돌격!" 신호: 흙먼지를 차고 출발. AI는 반응 시간을 조금씩 엇갈리게 해 우르르 달려 나간다.
 func start_charge() -> void:
 	if arena:

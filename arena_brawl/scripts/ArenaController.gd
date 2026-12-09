@@ -49,8 +49,12 @@ var _mat_dark_wood: StandardMaterial3D
 var _mat_roof: StandardMaterial3D
 var _mat_red: StandardMaterial3D
 var _cam_focus := Vector3.ZERO
-## 1 = 경기 전 양 진영이 다 보이는 넓은 시점, 0 = 플레이어 추적 시점.
-var _cam_wide := 1.0
+## 카운트다운 연출 컷: 0 = 청팀 진영 시점, 1 = 홍팀 진영 시점, -1 = 평소 추적 시점.
+var _intro_shot := -1
+var _intro_t := 0.0
+## 컷에서 평소 시점으로 부드럽게 넘어갈 때 쓰는 시작 위치와 진행도(1 → 0).
+var _blend_from := Transform3D.IDENTITY
+var _blend := 0.0
 var _shake := 0.0
 var _hitstop_active := false
 var _match_over := false
@@ -116,15 +120,20 @@ func _update_camera(delta: float) -> void:
 		target.x = clampf(target.x, -ARENA_HALF.x + 3.0, ARENA_HALF.x - 3.0)
 		target.z = clampf(target.z, -ARENA_HALF.y + 2.0, ARENA_HALF.y - 1.0)
 		target.y = 0.0
-		var pre := not match_running and not _match_over
-		if pre:
-			target = Vector3.ZERO
-		_cam_wide = move_toward(_cam_wide, 1.0 if pre else 0.0, delta * 1.2)
-		_cam_focus = _cam_focus.lerp(target, 1.0 - exp(-delta * (5.0 if not pre else 3.0)))
-	var w := smoothstep(0.0, 1.0, _cam_wide)
-	var off := CAM_OFFSET.lerp(Vector3(0.0, 13.5, 15.5), w)
-	var look := CAM_LOOK.lerp(Vector3(0.0, 0.0, 0.6), w)
-	camera.look_at_from_position(_cam_focus + off, _cam_focus + look)
+		_cam_focus = _cam_focus.lerp(target, 1.0 - exp(-delta * 5.0))
+	if _intro_shot >= 0:
+		# 자기 팀 등 뒤 낮은 곳에서 건너편 적 진영을 바라보며 천천히 밀고 들어가는 컷
+		_intro_t += delta
+		var side := -1.0 if _intro_shot == 0 else 1.0
+		var push := minf(_intro_t / 1.6, 1.0)
+		var eye := Vector3(side * (13.2 - 1.4 * push), 3.6 - 0.4 * push, 2.4 - 0.6 * push)
+		camera.look_at_from_position(eye, Vector3(-side * 1.5, 0.9, -0.3))
+	else:
+		camera.look_at_from_position(_cam_focus + CAM_OFFSET, _cam_focus + CAM_LOOK)
+		if _blend > 0.0:
+			_blend = maxf(_blend - delta / 0.9, 0.0)
+			var k := smoothstep(0.0, 1.0, _blend)
+			camera.global_transform = camera.global_transform.interpolate_with(_blend_from, k)
 	if _shake > 0.0:
 		_shake = move_toward(_shake, 0.0, delta * 2.5)
 		camera.position += Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * _shake * 0.3
@@ -258,7 +267,9 @@ func _build_camera() -> void:
 	camera.name = "Camera3D"
 	camera.fov = CAM_FOV
 	add_child(camera)
-	camera.look_at_from_position(Vector3(0.0, 13.5, 15.5), Vector3(0.0, 0.0, 0.6))
+	if player:
+		_cam_focus = player.global_position
+	camera.look_at_from_position(_cam_focus + CAM_OFFSET, _cam_focus + CAM_LOOK)
 	camera.current = true
 
 
@@ -813,8 +824,26 @@ func _spawn_damage_text(pos: Vector3, text: String, color: Color) -> void:
 ## 양 끝 진형에서 5 4 3 2 1 → "돌격!" 신호와 함께 모두 광장 가운데로 달려든다.
 func _start_countdown() -> void:
 	Sfx.music("")
-	_show_banner("청팀  VS  홍팀 · 신호가 울리면 광장 가운데로!", Color(1.0, 0.92, 0.7))
 	for n in range(COUNTDOWN_FROM, 0, -1):
+		# 5·4 = 청팀 진영 시점, 3·2 = 홍팀 진영 시점, 1 = 내 캐릭터로 돌아오기
+		var shot := 0 if n > 3 else (1 if n > 1 else -1)
+		if shot != _intro_shot:
+			# 가까운 컷에서는 머리 위 이름·체력바가 화면을 가리므로 숨긴다
+			for b: Brawler in fighters:
+				b.hp_bar.visible = shot < 0
+				b.name_label.visible = shot < 0
+			if shot < 0:
+				_blend_from = camera.global_transform
+				_blend = 1.0
+			else:
+				_intro_t = 0.0
+				_show_team_card(shot)
+				var d := 0.0
+				for b: Brawler in fighters:
+					if b.team == shot:
+						b.battle_cry(d)
+						d += 0.08
+			_intro_shot = shot
 		_big_label.text = str(n)
 		_big_label.modulate = Color(1.0, 0.4, 0.3) if n <= 3 else Color.WHITE
 		_big_label.pivot_offset = _big_label.size * 0.5
@@ -948,6 +977,42 @@ func _build_hud() -> void:
 	hint.modulate = Color(1.0, 1.0, 1.0, 0.8)
 	_anchor(hint, 0, 1, 1, 1, 0, -32, 0, -8)
 	root.add_child(hint)
+
+
+## 진영 시점 컷 위에 띄우는 팀 소개 띠: 화면 옆에서 미끄러져 들어와 잠시 머물다 사라진다.
+func _show_team_card(team: int) -> void:
+	var col: Color = TEAM_COLORS[team]
+	var band := ColorRect.new()
+	band.color = Color(col.r * 0.35, col.g * 0.35, col.b * 0.35, 0.78)
+	band.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_anchor(band, 0, 1, 1, 1, 0, -230, 0, -120)
+	_ui_root.add_child(band)
+	var edge := ColorRect.new()
+	edge.color = col.lerp(Color.WHITE, 0.2)
+	edge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_anchor(edge, 0, 0, 1, 0, 0, 0, 0, 4)
+	band.add_child(edge)
+	var title := _label(52, HORIZONTAL_ALIGNMENT_LEFT if team == 0 else HORIZONTAL_ALIGNMENT_RIGHT)
+	title.text = "%s 진영" % TEAM_NAMES[team]
+	title.modulate = col.lerp(Color.WHITE, 0.35)
+	_anchor(title, 0, 0, 1, 0, 60, 6, -60, 70)
+	band.add_child(title)
+	var names := PackedStringArray()
+	for b: Brawler in fighters:
+		if b.team == team:
+			names.append(b.data.display_name)
+	var sub := _label(20, title.horizontal_alignment)
+	sub.text = "  ·  ".join(names)
+	_anchor(sub, 0, 0, 1, 0, 64, 70, -64, 100)
+	band.add_child(sub)
+	var vp_w := get_viewport().get_visible_rect().size.x
+	band.position.x = -vp_w if team == 0 else vp_w
+	var tw := band.create_tween()
+	tw.tween_property(band, "position:x", 0.0, 0.25).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_interval(1.05)
+	tw.tween_property(band, "modulate:a", 0.0, 0.25)
+	tw.tween_callback(band.queue_free)
+	Sfx.play("swing_heavy", null, -6.0, 0.0)
 
 
 func _show_banner(text: String, color: Color) -> void:
