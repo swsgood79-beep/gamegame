@@ -96,6 +96,9 @@ var _leg_r: Node3D
 var _arm_l: Node3D
 var _arm_r: Node3D
 var _anim_phase := 0.0
+var _cape: Node3D
+var _pose_tween: Tween
+var _react_tween: Tween
 
 
 func _ready() -> void:
@@ -236,6 +239,9 @@ func start_dash(dir: Vector3) -> bool:
 	_dash_timer = data.dash_time
 	_dash_cd = data.dash_cooldown
 	_invuln = maxf(_invuln, data.dash_time + 0.05)
+	Sfx.play("dash", global_position, -4.0)
+	if arena:
+		arena.spawn_dust(global_position)
 	return true
 
 
@@ -260,11 +266,15 @@ func _release_action() -> void:
 		_invuln = maxf(_invuln, SKILL_DASH_TIME * 0.5)
 		telegraph_zone.visible = false
 		_weapon_swing()
+		Sfx.play("skill", global_position)
 
 
 ## 전방 부채꼴(거리 attack_range, 각도 attack_arc_deg) 안의 적에게 apply_hit.
 func _perform_strike() -> void:
 	_weapon_swing()
+	Sfx.play("swing_heavy" if data.weapon_kind == "greatsword" else "swing", global_position, -2.0)
+	# 내딛기: 공격 방향으로 반 걸음
+	_knockback += facing * (4.0 if data.weapon_kind == "spear" else 2.5)
 	_strike_flash = 0.1
 	_tele_sector.visible = true
 	_tele_line.visible = false
@@ -316,10 +326,33 @@ func apply_hit(attacker: Brawler, amount: float, dir: Vector3, kb: float) -> boo
 	_knockback = dir.normalized() * kb
 	_flash = 1.0
 	_update_hp_bar()
+	Sfx.play("hit_heavy" if amount >= 20.0 else "hit", global_position)
 	damaged.emit(self, attacker, amount)
 	if hp <= 0.0:
 		_knock_out(attacker)
+	else:
+		_hit_react()
 	return true
+
+
+## 맞았을 때: 뒤로 휘청 + 몸이 찌그러졌다 돌아온다. 전조 중이던 공격은 끊긴다.
+func _hit_react() -> void:
+	if amount_interrupts():
+		_cancel_action()
+	if _react_tween:
+		_react_tween.kill()
+	rig.rotation.x = 0.0
+	_react_tween = create_tween().set_parallel(true)
+	_react_tween.tween_property(rig, "rotation:x", 0.35, 0.06)
+	_react_tween.tween_property(rig, "rotation:x", 0.0, 0.22).set_delay(0.06).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	if _body_root:
+		_body_root.scale = Vector3(1.15, 0.85, 1.15)
+		_react_tween.tween_property(_body_root, "scale", Vector3.ONE, 0.2).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
+
+
+## 큰 무기(대검)는 맞아도 공격이 끊기지 않는 '버티기'.
+func amount_interrupts() -> bool:
+	return data.weapon_kind != "greatsword"
 
 
 func _knock_out(attacker: Brawler) -> void:
@@ -336,6 +369,11 @@ func _knock_out(attacker: Brawler) -> void:
 	_respawn_timer = RESPAWN_DELAY
 	hp_bar.visible = false
 	name_label.visible = false
+	if _react_tween:
+		_react_tween.kill()
+	if _body_root:
+		_body_root.scale = Vector3.ONE
+	Sfx.play("ko", global_position, 2.0)
 	if _ko_tween:
 		_ko_tween.kill()
 	_ko_tween = create_tween().set_parallel(true)
@@ -362,6 +400,9 @@ func respawn(pos: Vector3) -> void:
 	hp_bar.visible = true
 	name_label.visible = true
 	_update_hp_bar()
+	Sfx.play("respawn", global_position, -6.0)
+	if arena:
+		arena.spawn_dust(global_position)
 
 
 ## 처치 보상: 체력 25% 회복 + 오라 펄스.
@@ -446,7 +487,7 @@ static func _turn_toward(from: Vector3, to: Vector3, delta: float, speed: float)
 func _ai_update(delta: float) -> Vector3:
 	_ai_think -= delta
 	if _ai_think <= 0.0:
-		_ai_think = randf_range(0.2, 0.35)
+		_ai_think = randf_range(0.2, 0.35) * GameState.ai_tuning().z
 		_ai_target = _ai_pick_target()
 		if randf() < 0.25:
 			_ai_strafe = -_ai_strafe
@@ -472,7 +513,7 @@ func _ai_update(delta: float) -> Vector3:
 
 	var aligned := facing.angle_to(dir)
 	if _attack_cd <= 0.0 and dist <= data.attack_range + 0.2 \
-			and aligned < deg_to_rad(data.attack_arc_deg) * 0.4 and randf() < 6.0 * delta:
+			and aligned < deg_to_rad(data.attack_arc_deg) * 0.4 and randf() < 6.0 * delta * GameState.ai_tuning().x:
 		start_attack()
 	elif _skill_cd <= 0.0 and dist > 2.5 and dist < data.skill_range \
 			and aligned < 0.2 and randf() < 0.8 * delta:
@@ -512,7 +553,7 @@ func _ai_consider_dodge() -> void:
 	for other: Brawler in arena.fighters:
 		if other == self or not other.is_threatening(self):
 			continue
-		if randf() < 0.45:
+		if randf() < GameState.ai_tuning().y:
 			var away: Vector3 = global_position - other.global_position
 			away.y = 0.0
 			var side := away.cross(Vector3.UP).normalized() * (1.0 if randf() < 0.5 else -1.0)
@@ -599,6 +640,9 @@ func _animate_body(delta: float) -> void:
 	_body_root.position.y = absf(sin(_anim_phase)) * 0.1 if moving else 0.0
 	var rock := sin(_anim_phase) * 0.05 if moving else 0.0
 	_body_root.rotation.z = lerpf(_body_root.rotation.z, rock, f)
+	if _cape:
+		var lift := clampf(spd * 0.08, 0.0, 0.7) + sin(_anim_phase * 0.5) * 0.05
+		_cape.rotation.x = lerpf(_cape.rotation.x, -lift, minf(1.0, delta * 6.0))
 
 
 func _show_telegraph(line: bool) -> void:
@@ -720,6 +764,10 @@ func _add_visual(n: Node) -> void:
 
 
 func _build_visuals() -> void:
+	# 옛 부품을 움직이던 Tween은 먼저 멈춘다(꾸미기 화면에서 외형을 연달아 바꿀 때)
+	for tw: Tween in [_swing_tween, _pose_tween, _react_tween]:
+		if tw:
+			tw.kill()
 	for n: Node in _visual_roots:
 		if is_instance_valid(n):
 			remove_child(n)
@@ -728,6 +776,7 @@ func _build_visuals() -> void:
 	_flash_mats.clear()
 	_weapon_mats.clear()
 	_leg_l = null
+	_cape = null
 
 	rig = Node3D.new()
 	rig.name = "Rig"
@@ -813,12 +862,10 @@ func _build_visuals() -> void:
 ## 블록 캐릭터(약 3등신): 상자마다 스킨 아틀라스(PixelTex.skin) 그림을 붙인다.
 ## 머리 위에는 조금 큰 머리카락 덧층(투명 바탕)을 씌워 앞머리·옆머리 모양을 낸다. -Z가 앞.
 func _build_voxel_body() -> void:
-	var tex := PixelTex.skin(CHIBI_SKIN, data.hair_color, data.outfit_color, data.trim_color, data.aura_color,
-		data.weapon_kind == "greatsword" or data.weapon_kind == "spear",
-		data.headgear == "helmet", data.headgear == "topknot")
+	var look := Appearance.sanitize(data.look)
+	var tex := PixelTex.skin(look)
 	var body_m := _skin_material(tex, false)
 	var hair_m := _skin_material(tex, true)
-	var hair := _plastic(data.hair_color)
 
 	_body_root = Node3D.new()
 	_body_root.name = "Body"
@@ -844,22 +891,41 @@ func _build_voxel_body() -> void:
 	_skin_box(head, Vector3i(16, 16, 16), Vector2i(0, 0), body_m, Vector3.ZERO)
 	var hair_over := _skin_box(head, Vector3i(16, 16, 16), Vector2i(64, 0), hair_m, Vector3.ZERO)
 	hair_over.scale = Vector3.ONE * (17.0 / 16.0)
+	_build_extras(head, look)
+
+
+## 꾸미기 3D 부품: 올린 머리·묶은 머리, 모자, 등 장식.
+func _build_extras(head: Node3D, look: Dictionary) -> void:
+	var hair := _plastic(look["hair_color"])
+	var trim := _plastic(look["trim"])
+	var aura_m := _plastic(data.aura_color)
+	var hat: String = look["hat"]
+	var big_hat := hat == "gat" or hat == "helmet" or hat == "gwanmo"
+
+	match look["hair"]:
+		"bun":
+			if not big_hat:
+				_part(head, Vector3(0.2, 0.16, 0.2), hair, Vector3(0.0, 0.33, 0.06))
+				_part(head, Vector3(0.22, 0.04, 0.22), trim, Vector3(0.0, 0.27, 0.06))
+				_part(head, Vector3(0.36, 0.035, 0.035), aura_m, Vector3(0.0, 0.34, 0.06))
+		"ponytail":
+			_part(head, Vector3(0.1, 0.08, 0.06), trim, Vector3(0.0, 0.06, 0.29))
+			var tail := _part(head, Vector3(0.14, 0.36, 0.1), hair, Vector3(0.0, -0.14, 0.32))
+			tail.rotation.x = 0.15
 
 	var crest := Node3D.new()
 	crest.name = "CrestMesh"
 	crest.position.y = -0.01
 	crest.scale = Vector3(1.05, 1.0, 1.05)
 	head.add_child(crest)
-	var trim := _plastic(data.trim_color)
-	var aura_m := _plastic(data.aura_color)
-	match data.headgear:
+	match hat:
 		"gat":
 			var gat := _plastic(Color(0.08, 0.08, 0.09))
 			_mesh(crest, _cyl_mesh(0.44, 0.03, 40), gat, Vector3(0.0, 0.3, 0.0))
 			_mesh(crest, _cyl_mesh(0.17, 0.22, 28, 0.15), gat, Vector3(0.0, 0.41, 0.0))
 			_mesh(crest, _cyl_mesh(0.175, 0.04, 28), trim, Vector3(0.0, 0.32, 0.0))
 		"helmet":
-			var metal := _plastic(data.trim_color.lerp(Color(0.65, 0.65, 0.7), 0.5))
+			var metal := _plastic((look["trim"] as Color).lerp(Color(0.65, 0.65, 0.7), 0.5))
 			metal.metallic = 0.4
 			_part(crest, Vector3(0.58, 0.16, 0.56), metal, Vector3(0.0, 0.25, 0.0))
 			_part(crest, Vector3(0.6, 0.05, 0.58), metal, Vector3(0.0, 0.16, 0.0))
@@ -868,10 +934,30 @@ func _build_voxel_body() -> void:
 			_part(crest, Vector3(0.36, 0.24, 0.34), trim, Vector3(0.0, 0.37, 0.04))
 			_part(crest, Vector3(0.26, 0.06, 0.03), trim, Vector3(0.31, 0.37, 0.15))
 			_part(crest, Vector3(0.26, 0.06, 0.03), trim, Vector3(-0.31, 0.37, 0.15))
-		"topknot":
-			_part(crest, Vector3(0.18, 0.16, 0.18), hair, Vector3(0.0, 0.34, 0.05))
-			_part(crest, Vector3(0.2, 0.04, 0.2), trim, Vector3(0.0, 0.28, 0.05))
-			_part(crest, Vector3(0.38, 0.035, 0.035), aura_m, Vector3(0.0, 0.34, 0.05))
+		"band":
+			_part(head, Vector3(0.555, 0.05, 0.555), trim, Vector3(0.0, 0.16, 0.0))
+			var tie := _part(head, Vector3(0.05, 0.2, 0.02), trim, Vector3(0.07, 0.07, 0.29))
+			tie.rotation.z = 0.3
+		"flower":
+			var petal := _plastic(Color(1.0, 0.6, 0.75))
+			var c := Vector3(0.24, 0.17, -0.1)
+			for o: Vector3 in [Vector3(0, 0.06, 0), Vector3(0, -0.06, 0), Vector3(0, 0, 0.06), Vector3(0, 0, -0.06)]:
+				_part(head, Vector3(0.05, 0.07, 0.07), petal, c + o)
+			_part(head, Vector3(0.06, 0.05, 0.05), _plastic(Color(1.0, 0.85, 0.3)), c + Vector3(0.01, 0.0, 0.0))
+
+	_cape = null
+	match look["back"]:
+		"cape":
+			_cape = Node3D.new()
+			_cape.position = Vector3(0.0, 0.96, 0.15)
+			_body_root.add_child(_cape)
+			_part(_cape, Vector3(0.46, 0.74, 0.03), trim, Vector3(0.0, -0.37, 0.0))
+			_part(_cape, Vector3(0.5, 0.06, 0.05), aura_m, Vector3(0.0, -0.02, 0.0))
+		"banner":
+			var wood := _plastic(Color(0.45, 0.28, 0.15))
+			_part(_body_root, Vector3(0.04, 1.3, 0.04), wood, Vector3(0.16, 1.05, 0.2))
+			_part(_body_root, Vector3(0.02, 0.36, 0.42), aura_m, Vector3(0.16, 1.5, 0.43))
+			_part(_body_root, Vector3(0.025, 0.06, 0.42), trim, Vector3(0.16, 1.35, 0.43))
 
 
 func _limb_pivot(pos: Vector3) -> Node3D:
@@ -1109,8 +1195,21 @@ func _kill_swing() -> void:
 		_swing_tween.kill()
 
 
+## 몸 비틀기: 전조 때 뒤로 젖혔다가 휘두를 때 반대로.
+func _pose(twist: float, t: float, back_after: float = -1.0) -> void:
+	if _body_root == null:
+		return
+	if _pose_tween:
+		_pose_tween.kill()
+	_pose_tween = create_tween()
+	_pose_tween.tween_property(_body_root, "rotation:y", twist, t).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	if back_after >= 0.0:
+		_pose_tween.tween_property(_body_root, "rotation:y", 0.0, back_after)
+
+
 func _weapon_windup(t: float) -> void:
 	_kill_swing()
+	_pose(0.5 if data.weapon_kind != "spear" else 0.25, t)
 	_swing_tween = create_tween()
 	match data.weapon_kind:
 		"spear":
@@ -1123,6 +1222,10 @@ func _weapon_windup(t: float) -> void:
 
 func _weapon_swing() -> void:
 	_kill_swing()
+	if data.weapon_kind == "spear":
+		_pose(-0.2, 0.06, 0.2)
+	else:
+		_pose(-0.6, 0.09, 0.25)
 	_swing_tween = create_tween()
 	match data.weapon_kind:
 		"spear":
@@ -1138,6 +1241,7 @@ func _weapon_swing() -> void:
 
 func _weapon_reset() -> void:
 	_kill_swing()
+	_pose(0.0, 0.1)
 	if weapon_node:
 		weapon_node.position = _weapon_base_pos
 		weapon_node.rotation = Vector3.ZERO

@@ -7,7 +7,7 @@ config_version=5
 
 config/name="성문 광장 난투 (Gate Plaza Brawl)"
 config/description="전통 성문·광장 배경 한 화면 직접조작 KO 아레나 난투"
-run/main_scene="res://scenes/Main.tscn"
+run/main_scene="res://scenes/Menu.tscn"
 config/features=PackedStringArray("4.3", "Forward Plus")
 
 [display]

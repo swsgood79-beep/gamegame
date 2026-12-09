@@ -15,6 +15,9 @@ extends Resource
 @export var hair_color: Color = Color(0.08, 0.06, 0.06)
 @export var aura_color: Color = Color(0.3, 0.85, 1.0)
 
+## 꾸미기 외형(Appearance 키). 비어 있으면 위 색·머리 장식으로 만든다.
+@export var look: Dictionary = {}
+
 @export_group("Combat")
 @export var max_hp: float = 100.0
 @export var move_speed: float = 5.0
@@ -56,6 +59,7 @@ static func make_preset(kind: String, p_name: String, outfit: Color, trim: Color
 	d.trim_color = trim
 	d.aura_color = aura
 	d.hair_color = hair
+	d.look = Appearance.from_legacy(outfit, trim, aura, p_headgear, hair, kind == "greatsword" or kind == "spear")
 	match kind:
 		"greatsword":
 			# 넓은 부채꼴, 느리지만 강한 한 방과 큰 넉백

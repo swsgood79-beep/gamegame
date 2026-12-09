@@ -89,4 +89,6 @@ npx cap sync
 - 디버그: `?run=1` 바로 원정 시작. 테스트 `tests/run.test.ts`(지도 연결성, 솔버 자동 플레이 5시드 완주).
 
 ## 별도 프로젝트: 성문 광장 난투 (`arena_brawl/`, Godot 4.3+)
-- 웹 게임과 무관한 Godot 프로젝트. 설명은 `arena_brawl/README.md`. `FighterData.gd`(Resource) · `Brawler.gd`(CharacterBody3D) · `ArenaController.gd`(맵·조명·매치·HUD), 노드는 전부 코드로 생성.
+- 웹 게임과 무관한 Godot 프로젝트. 설명은 `arena_brawl/README.md`. 노드는 전부 코드로 생성.
+- 흐름: `Menu.tscn`(MenuController: 제목·경기 준비·꾸미기) → `Main.tscn`(ArenaController: 맵·조명·매치·HUD·일시정지·결과) → 메뉴.
+- `FighterData.gd`(Resource, `look` = 외형) · `Brawler.gd`(CharacterBody3D, 스킨 아틀라스 상자 몸) · `Appearance.gd`(꾸미기 목록) · `GameState.gd`(정적 상태 + `user://profile.cfg`) · `Sfx.gd`(코드 합성 소리) · `PixelTex.gd`(도트 텍스처, `skin(look)` 128px 아틀라스).

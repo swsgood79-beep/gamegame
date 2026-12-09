@@ -55,11 +55,23 @@ var _banner_label: Label
 var _big_label: Label
 var _cd_label: Label
 var _banner_tween: Tween
+var _ui_root: Control
+var _pause_panel: Control
+var _result_panel: Control
+var _sfx: Sfx
 
 
 func _ready() -> void:
 	randomize()
 	Engine.time_scale = 1.0
+	get_tree().paused = false
+	# 일시정지 중에도 ESC 입력·메뉴는 받아야 하므로 컨트롤러는 항상 처리, 캐릭터는 멈춘다.
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	GameState.ensure_loaded()
+	_sfx = Sfx.new()
+	_sfx.name = "Sfx"
+	add_child(_sfx)
+	Sfx.warm_up()
 	_setup_input()
 	_build_environment()
 	_build_camera()
@@ -74,6 +86,8 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if get_tree().paused:
+		return
 	if match_running:
 		time_left = maxf(time_left - delta, 0.0)
 		if not is_night and time_left <= NIGHT_AT:
@@ -82,6 +96,8 @@ func _process(delta: float) -> void:
 			_end_match()
 	_update_camera(delta)
 	_update_hud()
+	if player:
+		Sfx.listener = player.global_position
 
 
 ## B안 낮은 쿼터뷰: 대각선 위에서 플레이어를 부드럽게 따라간다(광장 밖으로는 덜 나가게 제한).
@@ -99,9 +115,22 @@ func _update_camera(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("restart"):
-		Engine.time_scale = 1.0
-		get_tree().reload_current_scene()
+	if event.is_action_pressed("pause") and not _match_over:
+		_set_paused(not get_tree().paused)
+	elif event.is_action_pressed("restart") and not get_tree().paused:
+		_restart()
+
+
+func _restart() -> void:
+	Engine.time_scale = 1.0
+	get_tree().paused = false
+	get_tree().reload_current_scene()
+
+
+func _to_menu() -> void:
+	Engine.time_scale = 1.0
+	get_tree().paused = false
+	get_tree().change_scene_to_file("res://scenes/Menu.tscn")
 
 
 # ---------------------------------------------------------------------------
@@ -117,6 +146,7 @@ func _setup_input() -> void:
 	_add_action("skill", [_key(KEY_K), _mouse(MOUSE_BUTTON_RIGHT)])
 	_add_action("dash", [_key(KEY_SPACE), _key(KEY_SHIFT)])
 	_add_action("restart", [_key(KEY_R)])
+	_add_action("pause", [_key(KEY_ESCAPE), _key(KEY_P)])
 
 
 func _add_action(action: String, events: Array) -> void:
@@ -235,6 +265,8 @@ func _enter_night_phase() -> void:
 	for b: Brawler in fighters:
 		b.set_night(true)
 	_show_banner("해가 졌다 — 등불이 켜진다!", Color(1.0, 0.8, 0.45))
+	Sfx.play("go", null, -6.0, 0.0)
+	Sfx.music("night")
 
 
 # ---------------------------------------------------------------------------
@@ -545,9 +577,13 @@ func _spawn_fighters() -> void:
 		var r: Array = roster[i]
 		var b := Brawler.new()
 		b.name = "Brawler%d" % i
-		b.data = FighterData.make_preset(r[1], r[0], r[2], r[3], r[4], r[5], r[6])
+		if i == 0:
+			b.data = GameState.player_data()
+		else:
+			b.data = FighterData.make_preset(r[1], r[0], r[2], r[3], r[4], r[5], r[6])
 		b.is_player = i == 0
 		b.arena = self
+		b.process_mode = Node.PROCESS_MODE_PAUSABLE
 		add_child(b)
 		# 타원으로 둘러서고, 플레이어는 카메라 쪽(남쪽)에서 시작
 		var a := TAU * float(i) / float(roster.size())
@@ -598,6 +634,7 @@ func _on_knocked_out(victim: Brawler, attacker: Brawler) -> void:
 			msg += "   왕관 탈환!"
 		color = attacker.data.aura_color.lerp(Color.WHITE, 0.35)
 	victim.streak = 0
+	spawn_hit_fx(victim.global_position + Vector3(0.0, 0.7, 0.0), victim.data.aura_color.lerp(Color.WHITE, 0.3), true, 2.0)
 	_update_leader()
 	_show_banner(msg, color)
 	if victim.is_player or (attacker != null and attacker.is_player):
@@ -613,6 +650,8 @@ func _on_damaged(victim: Brawler, attacker: Brawler, amount: float) -> void:
 	elif attacker != null and attacker.is_player:
 		col = Color(1.0, 0.9, 0.3)
 	_spawn_damage_text(victim.global_position + Vector3(randf_range(-0.3, 0.3), 1.9, 0.0), "%d" % roundi(amount), col)
+	var spark := Color(1.0, 0.95, 0.7) if attacker == null else attacker.data.aura_color.lerp(Color.WHITE, 0.5)
+	spawn_hit_fx(victim.global_position + Vector3(0.0, 0.9, 0.0), spark, amount >= 20.0)
 
 
 func _update_leader() -> void:
@@ -629,6 +668,8 @@ func _update_leader() -> void:
 				current = b
 				break
 	for b: Brawler in fighters:
+		if b == current and not b.is_leader and b.is_player:
+			Sfx.play("crown", null, -2.0, 0.0)
 		b.is_leader = b == current
 
 
@@ -663,6 +704,46 @@ func shake(amount: float) -> void:
 	_shake = maxf(_shake, amount)
 
 
+func _burst(pos: Vector3, color: Color, amount: int, size: float, speed: float, gravity: float, life: float, spread: float) -> void:
+	var p := CPUParticles3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3.ONE * size
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = color
+	box.material = m
+	p.mesh = box
+	p.one_shot = true
+	p.explosiveness = 1.0
+	p.amount = amount
+	p.lifetime = life
+	p.direction = Vector3.UP
+	p.spread = spread
+	p.initial_velocity_min = speed * 0.5
+	p.initial_velocity_max = speed
+	p.gravity = Vector3(0.0, -gravity, 0.0)
+	p.damping_min = 2.0
+	p.damping_max = 4.0
+	p.scale_amount_min = 0.5
+	p.scale_amount_max = 1.2
+	p.emitting = false
+	add_child(p)
+	p.global_position = pos
+	p.emitting = true
+	get_tree().create_timer(life + 0.5, false).timeout.connect(p.queue_free)
+
+
+## 타격 불꽃(네모 조각이 사방으로 튄다). big = 강한 타격, mult = KO 등 더 크게.
+func spawn_hit_fx(pos: Vector3, color: Color, big: bool, mult: float = 1.0) -> void:
+	var n := int((16 if big else 9) * mult)
+	_burst(pos, color, n, 0.09 if big else 0.07, (7.0 if big else 5.0) * sqrt(mult), 10.0, 0.4, 180.0)
+
+
+## 발밑 먼지(회피·리스폰).
+func spawn_dust(pos: Vector3) -> void:
+	_burst(pos + Vector3(0.0, 0.08, 0.0), Color(0.78, 0.74, 0.66), 8, 0.12, 2.2, 1.5, 0.5, 70.0)
+
+
 func _spawn_damage_text(pos: Vector3, text: String, color: Color) -> void:
 	var l := Label3D.new()
 	l.text = text
@@ -685,10 +766,14 @@ func _spawn_damage_text(pos: Vector3, text: String, color: Color) -> void:
 # ---------------------------------------------------------------------------
 
 func _start_countdown() -> void:
+	Sfx.music("")
 	for n: int in [3, 2, 1]:
 		_big_label.text = str(n)
+		Sfx.play("beep", null, -4.0, 0.0)
 		await get_tree().create_timer(0.7).timeout
 	_big_label.text = "싸워라!"
+	Sfx.play("go", null, 0.0, 0.0)
+	Sfx.music("day")
 	match_running = true
 	await get_tree().create_timer(0.8).timeout
 	if match_running:
@@ -702,10 +787,13 @@ func _end_match() -> void:
 	var ranked := sorted_fighters()
 	var winner: Brawler = ranked[0]
 	var tie := ranked.size() > 1 and ranked[1].score == winner.score and ranked[1].ko_count == winner.ko_count
-	var head := "무승부!" if tie else "우승: %s" % winner.data.display_name
-	if winner.is_player and not tie:
-		head = "승리! 당신이 광장의 주인이다"
-	_big_label.text = "경기 종료\n%s  (%d점)\n\nR 키로 재시작" % [head, winner.score]
+	var my_rank := ranked.find(player) + 1
+	var prev_best := GameState.best_score
+	GameState.record_match(my_rank, player.score)
+	Sfx.music("menu")
+	Sfx.play("go", null, -2.0, 0.0)
+	_big_label.text = ""
+	_show_results(ranked, tie, my_rank, player.score > prev_best and player.score > 0)
 
 
 # ---------------------------------------------------------------------------
@@ -741,6 +829,7 @@ func _build_hud() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_anchor(root, 0, 0, 1, 1, 0, 0, 0, 0)
 	layer.add_child(root)
+	_ui_root = root
 
 	_timer_label = _label(46, HORIZONTAL_ALIGNMENT_CENTER)
 	_anchor(_timer_label, 0.5, 0, 0.5, 0, -150, 8, 150, 64)
@@ -782,7 +871,7 @@ func _build_hud() -> void:
 	root.add_child(_cd_label)
 
 	var hint := _label(16, HORIZONTAL_ALIGNMENT_CENTER)
-	hint.text = "WASD/방향키 이동 · J/좌클릭 공격 · K/우클릭 돌진 베기 · Space/Shift 회피 · R 재시작"
+	hint.text = "WASD/방향키 이동 · J/좌클릭 공격 · K/우클릭 돌진 베기 · Space/Shift 회피 · ESC 일시정지"
 	hint.modulate = Color(1.0, 1.0, 1.0, 0.8)
 	_anchor(hint, 0, 1, 1, 1, 0, -32, 0, -8)
 	root.add_child(hint)
@@ -825,3 +914,127 @@ func _update_hud() -> void:
 		var sk := "준비" if player.skill_cd_left() <= 0.0 else "%.1fs" % player.skill_cd_left()
 		var da := "준비" if player.dash_cd_left() <= 0.0 else "%.1fs" % player.dash_cd_left()
 		_cd_label.text = "공격 %s   ·   돌진 베기 %s   ·   회피 %s" % [atk, sk, da]
+
+
+# ---------------------------------------------------------------------------
+# 일시정지 / 결과 화면
+# ---------------------------------------------------------------------------
+
+static func panel_style(alpha: float = 0.88) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.09, 0.07, 0.08, alpha)
+	sb.border_color = Color(0.85, 0.65, 0.3)
+	sb.set_border_width_all(3)
+	sb.set_corner_radius_all(10)
+	sb.set_content_margin_all(22)
+	return sb
+
+
+static func make_button(text: String, cb: Callable, font: int = 22) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.custom_minimum_size = Vector2(220, 52)
+	b.add_theme_font_size_override("font_size", font)
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = Color(0.55, 0.16, 0.12)
+	normal.border_color = Color(0.95, 0.75, 0.35)
+	normal.set_border_width_all(2)
+	normal.set_corner_radius_all(8)
+	var hover := normal.duplicate() as StyleBoxFlat
+	hover.bg_color = Color(0.72, 0.24, 0.16)
+	var pressed := normal.duplicate() as StyleBoxFlat
+	pressed.bg_color = Color(0.4, 0.1, 0.08)
+	b.add_theme_stylebox_override("normal", normal)
+	b.add_theme_stylebox_override("hover", hover)
+	b.add_theme_stylebox_override("pressed", pressed)
+	b.add_theme_stylebox_override("focus", hover)
+	b.pressed.connect(func() -> void: Sfx.play("click", null, -4.0, 0.0))
+	b.pressed.connect(cb)
+	return b
+
+
+func _centered_panel(min_size: Vector2) -> PanelContainer:
+	var dim := ColorRect.new()
+	dim.color = Color(0.0, 0.0, 0.0, 0.45)
+	_anchor(dim, 0, 0, 1, 1, 0, 0, 0, 0)
+	_ui_root.add_child(dim)
+	var center := CenterContainer.new()
+	_anchor(center, 0, 0, 1, 1, 0, 0, 0, 0)
+	dim.add_child(center)
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = min_size
+	panel.add_theme_stylebox_override("panel", panel_style())
+	center.add_child(panel)
+	return panel
+
+
+func _set_paused(on: bool) -> void:
+	if on and _pause_panel == null:
+		var panel := _centered_panel(Vector2(360, 0))
+		_pause_panel = panel.get_parent().get_parent()
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 14)
+		panel.add_child(box)
+		var title := _label(36, HORIZONTAL_ALIGNMENT_CENTER)
+		title.text = "일시정지"
+		box.add_child(title)
+		box.add_child(make_button("계속하기", _set_paused.bind(false)))
+		box.add_child(make_button("다시 시작", _restart))
+		box.add_child(make_button("메뉴로", _to_menu))
+	get_tree().paused = on
+	if _pause_panel:
+		_pause_panel.visible = on
+
+
+func _show_results(ranked: Array[Brawler], tie: bool, my_rank: int, new_best: bool) -> void:
+	var panel := _centered_panel(Vector2(560, 0))
+	_result_panel = panel.get_parent().get_parent()
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 10)
+	panel.add_child(box)
+
+	var title := _label(40, HORIZONTAL_ALIGNMENT_CENTER)
+	if tie:
+		title.text = "무승부!"
+	elif my_rank == 1:
+		title.text = "승리! 광장의 주인"
+		title.modulate = Color(1.0, 0.85, 0.35)
+	else:
+		title.text = "경기 종료 · %d위" % my_rank
+	box.add_child(title)
+	if new_best:
+		var nb := _label(20, HORIZONTAL_ALIGNMENT_CENTER)
+		nb.text = "최고 점수 갱신! %d점" % player.score
+		nb.modulate = Color(0.5, 1.0, 0.6)
+		box.add_child(nb)
+
+	var grid := GridContainer.new()
+	grid.columns = 4
+	grid.add_theme_constant_override("h_separation", 26)
+	grid.add_theme_constant_override("v_separation", 4)
+	box.add_child(grid)
+	for h: String in ["순위", "이름", "KO", "점수"]:
+		var hl := _label(17, HORIZONTAL_ALIGNMENT_LEFT)
+		hl.text = h
+		hl.modulate = Color(0.8, 0.75, 0.65)
+		grid.add_child(hl)
+	for i in ranked.size():
+		var b: Brawler = ranked[i]
+		var col := Color(1.0, 0.95, 0.5) if b.is_player else b.data.aura_color.lerp(Color.WHITE, 0.5)
+		var cells := ["%d" % (i + 1), ("♛ " if i == 0 else "") + b.data.display_name, "%d" % b.ko_count, "%d" % b.score]
+		for c: String in cells:
+			var l := _label(17, HORIZONTAL_ALIGNMENT_LEFT)
+			l.text = c
+			l.modulate = col
+			grid.add_child(l)
+
+	var rec := _label(16, HORIZONTAL_ALIGNMENT_CENTER)
+	rec.text = "전적 %d전 %d승 · 최고 %d점" % [GameState.matches, GameState.wins, GameState.best_score]
+	rec.modulate = Color(0.8, 0.8, 0.8)
+	box.add_child(rec)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 16)
+	box.add_child(row)
+	row.add_child(make_button("다시 하기", _restart))
+	row.add_child(make_button("꾸미기 · 메뉴", _to_menu))

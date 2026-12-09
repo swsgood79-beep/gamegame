@@ -17,39 +17,6 @@ static func _vary(c: Color, rng: RandomNumberGenerator, amt: float) -> Color:
 	return Color(clampf(c.r + v, 0.0, 1.0), clampf(c.g + v, 0.0, 1.0), clampf(c.b + v, 0.0, 1.0), c.a)
 
 
-## 블록 캐릭터 얼굴 (24px 도트): 앞머리·옆머리, 세로로 긴 눈 + 하이라이트, 볼터치, 작은 입.
-static func cube_face(skin: Color, hair: Color, angry: bool) -> Texture2D:
-	var key := "cubeface_%s_%s_%s" % [skin.to_html(), hair.to_html(), angry]
-	if _cache.has(key):
-		return _cache[key]
-	var img := _img(24, 24, skin)
-	var ink := Color(0.1, 0.07, 0.09)
-	img.fill_rect(Rect2i(0, 0, 24, 6), hair)
-	for x: int in [0, 1, 2, 3, 7, 8, 9, 14, 15, 16, 20, 21, 22, 23]:
-		img.set_pixel(x, 6, hair)
-	img.fill_rect(Rect2i(0, 7, 3, 1), hair)
-	img.fill_rect(Rect2i(21, 7, 3, 1), hair)
-	img.fill_rect(Rect2i(0, 8, 2, 8), hair)
-	img.fill_rect(Rect2i(22, 8, 2, 8), hair)
-	if angry:
-		img.fill_rect(Rect2i(5, 9, 2, 1), ink)
-		img.fill_rect(Rect2i(7, 10, 2, 1), ink)
-		img.fill_rect(Rect2i(15, 10, 2, 1), ink)
-		img.fill_rect(Rect2i(17, 9, 2, 1), ink)
-	img.fill_rect(Rect2i(6, 11, 3, 4), ink)
-	img.fill_rect(Rect2i(15, 11, 3, 4), ink)
-	img.set_pixel(6, 11, Color.WHITE)
-	img.set_pixel(15, 11, Color.WHITE)
-	var blush := Color(1.0, 0.62, 0.62)
-	img.fill_rect(Rect2i(4, 16, 3, 1), blush)
-	img.fill_rect(Rect2i(17, 16, 3, 1), blush)
-	if angry:
-		img.fill_rect(Rect2i(10, 18, 4, 1), ink)
-	else:
-		img.fill_rect(Rect2i(11, 18, 2, 1), Color(0.7, 0.25, 0.25))
-	return _tex(key, img)
-
-
 ## ---- 캐릭터 스킨 아틀라스 (128px, 1px = 1/32m) ----
 ## 상자마다 펼친 그림(위·아래 / +X·앞·-X·뒤)을 한 장에 모은다. 꾸미기 아이템 = 이 그림의 일부를 바꾸는 것.
 ## 머리 (0,0) 16x16x16 · 머리카락 덧층 (64,0) 16x16x16 · 다리 (0,32) 8x14x8 · 몸통 (32,32) 16x16x8 · 팔 (80,32) 6x16x6
@@ -86,56 +53,119 @@ static func _hair_px(img: Image, r: Rect2i, x: int, y: int, hair: Color) -> void
 	_at(img, r, x, y, _mul(hair, strand * shine * (1.0 + (_nz(r.position.x + x, y) - 0.5) * 0.06)))
 
 
-static func skin(skin_c: Color, hair: Color, outfit: Color, trim: Color, eye_tint: Color, angry: bool, armor: bool, long_hair: bool) -> Texture2D:
-	var key := "skin_%s_%s_%s_%s_%s_%s_%s_%s" % [skin_c.to_html(), hair.to_html(), outfit.to_html(), trim.to_html(), eye_tint.to_html(), angry, armor, long_hair]
+static func _paint_eye(img: Image, f: Rect2i, ex: int, kind: String, ink: Color, eye: Color, left: bool) -> void:
+	var white := Color.WHITE
+	match kind:
+		"closed":  # 윙크·웃는 눈: ^ 모양
+			_at(img, f, ex, 10, ink)
+			_at(img, f, ex + 1, 9, ink)
+			_at(img, f, ex + 2, 10, ink)
+		"half":  # 차분한 눈: 위가 덮인 눈
+			for x in range(ex - 1, ex + 4):
+				_at(img, f, x, 9, ink)
+			for y in range(10, 12):
+				for x in range(ex, ex + 3):
+					_at(img, f, x, y, eye if y == 11 else ink)
+			_at(img, f, ex, 10, eye.lerp(white, 0.6))
+		"sharp":  # 매서운 눈: 바깥으로 치켜 올라간 눈
+			for x in range(ex, ex + 3):
+				_at(img, f, x, 8, ink)
+			_at(img, f, ex - 1 if left else ex + 3, 7, ink)
+			for y in range(9, 12):
+				for x in range(ex, ex + 3):
+					_at(img, f, x, y, ink if y < 10 else eye)
+			_at(img, f, ex + 1 if left else ex + 1, 9, white)
+		_:  # 기본: 큰 눈 + 속눈썹 + 하이라이트
+			for x in range(ex, ex + 3):
+				_at(img, f, x, 7, ink)
+			_at(img, f, ex - 1 if left else ex + 3, 7, ink)
+			for y in range(8, 12):
+				for x in range(ex, ex + 3):
+					_at(img, f, x, y, ink if y < 10 else eye)
+			_at(img, f, ex, 8, white)
+			_at(img, f, ex + 2, 10, eye.lerp(white, 0.5))
+
+
+static func _paint_face(img: Image, f: Rect2i, face: String, skin_c: Color, eye: Color) -> void:
+	var ink := Color(0.1, 0.07, 0.09)
+	var mouth := Color(0.72, 0.29, 0.29)
+	var le := "open"
+	var re := "open"
+	match face:
+		"fierce":
+			le = "sharp"
+			re = "sharp"
+			for p: Vector2i in [Vector2i(2, 5), Vector2i(3, 5), Vector2i(4, 6), Vector2i(5, 6), Vector2i(13, 5), Vector2i(12, 5), Vector2i(11, 6), Vector2i(10, 6)]:
+				_at(img, f, p.x, p.y, ink)
+		"calm":
+			le = "half"
+			re = "half"
+		"wink":
+			re = "closed"
+	_paint_eye(img, f, 3, le, ink, eye, true)
+	_paint_eye(img, f, 10, re, ink, eye, false)
+	var blush := skin_c.lerp(Color(1.0, 0.44, 0.5), 0.45)
+	for x: int in [2, 3, 4, 11, 12, 13]:
+		_at(img, f, x, 12, blush)
+	match face:
+		"fierce":
+			for x in range(6, 10):
+				_at(img, f, x, 13, mouth.darkened(0.35))
+		"calm":
+			_at(img, f, 7, 13, mouth)
+			_at(img, f, 8, 13, mouth)
+		"cat":
+			for p: Vector2i in [Vector2i(5, 12), Vector2i(6, 13), Vector2i(7, 12), Vector2i(8, 12), Vector2i(9, 13), Vector2i(10, 12)]:
+				_at(img, f, p.x, p.y, mouth.darkened(0.2))
+		_:
+			for p: Vector2i in [Vector2i(6, 12), Vector2i(7, 13), Vector2i(8, 13), Vector2i(9, 12)]:
+				_at(img, f, p.x, p.y, mouth)
+
+
+## 꾸미기 외형(Appearance 딕셔너리)으로 스킨 아틀라스를 그린다. 같은 외형이면 캐시를 쓴다.
+static func skin(look: Dictionary) -> Texture2D:
+	var key := "skin_" + str(Appearance.to_save(look))
 	if _cache.has(key):
 		return _cache[key]
 	var img := _img(128, 128, Color(0, 0, 0, 0))
-	var ink := Color(0.1, 0.07, 0.09)
 	var white := Color.WHITE
-	var eye := eye_tint.lerp(Color(0.16, 0.1, 0.08), 0.55)
-	var pants := _mul(trim, 0.7)
+	var skin_c: Color = look["skin"]
+	var hair: Color = look["hair_color"]
+	var outfit: Color = look["outfit"]
+	var trim: Color = look["trim"]
+	var pants: Color = look["pants"]
+	var eye: Color = look["eye_color"]
+	var top: String = look["top"]
+	var style: String = look["hair"]
 	var shoe := Color(0.17, 0.11, 0.09)
+	var shirt := Color(0.95, 0.94, 0.9)
 
 	# 머리 + 얼굴
 	var hd := box_regions(0, 0, 16, 16, 16)
 	for k: String in hd:
 		_fill_r(img, hd[k], skin_c, 0.03)
-	var f: Rect2i = hd["front"]
-	for ex: int in [3, 10]:
-		for x in range(ex, ex + 3):
-			_at(img, f, x, 7, ink)
-		_at(img, f, ex - 1 if ex == 3 else ex + 3, 7, ink)
-		for y in range(8, 12):
-			for x in range(ex, ex + 3):
-				_at(img, f, x, y, ink if y < 10 else eye)
-		_at(img, f, ex, 8, white)
-		_at(img, f, ex + 2, 10, eye.lerp(white, 0.5))
-	if angry:
-		for p: Vector2i in [Vector2i(3, 5), Vector2i(4, 5), Vector2i(5, 6), Vector2i(12, 5), Vector2i(11, 5), Vector2i(10, 6)]:
-			_at(img, f, p.x, p.y, ink)
-	var blush := skin_c.lerp(Color(1.0, 0.44, 0.5), 0.45)
-	for x: int in [2, 3, 4, 11, 12, 13]:
-		_at(img, f, x, 12, blush)
-	if angry:
-		for x in range(6, 10):
-			_at(img, f, x, 13, Color(0.48, 0.19, 0.19))
-	else:
-		_at(img, f, 7, 13, Color(0.72, 0.29, 0.29))
-		_at(img, f, 8, 13, Color(0.72, 0.29, 0.29))
+	_paint_face(img, hd["front"], look["face"], skin_c, eye)
 
 	# 머리카락 덧층 (나머지는 투명)
 	var hr := box_regions(64, 0, 16, 16, 16)
-	var l := 15 if long_hair else 11
+	var l := 11
+	match style:
+		"long":
+			l = 15
+		"bob":
+			l = 13
+		"bun", "ponytail":
+			l = 10
+	var side_cut := 6 if style != "bob" else 14
 	for y in 16:
 		for x in 16:
 			_hair_px(img, hr["top"], x, y, hair)
 	for y in range(0, l + 1):
 		for x in 16:
 			_hair_px(img, hr["back"], x, y, hair)
-			if not (y >= 6 and x >= 11):
+			if not (y >= side_cut and x >= 11):
 				_hair_px(img, hr["px"], x, y, hair)
-			if not (y >= 6 and x <= 4):
+			if not (y >= side_cut and x <= 4):
 				_hair_px(img, hr["nx"], x, y, hair)
 	var hf: Rect2i = hr["front"]
 	for y in 4:
@@ -145,74 +175,99 @@ static func skin(skin_c: Color, hair: Color, outfit: Color, trim: Color, eye_tin
 		_hair_px(img, hf, x, 4, hair)
 	for x: int in [0, 1, 6, 7, 8, 14, 15]:
 		_hair_px(img, hf, x, 5, hair)
-	for y in range(6, 10):
+	var frame := 10
+	if style == "long" or style == "bob":
+		frame = 13
+	for y in range(6, frame):
 		for x: int in [0, 1, 14, 15]:
 			_hair_px(img, hf, x, y, hair)
-	_hair_px(img, hf, 0, 10, hair)
-	_hair_px(img, hf, 15, 10, hair)
+	_hair_px(img, hf, 0, frame, hair)
+	_hair_px(img, hf, 15, frame, hair)
 
 	# 몸통
 	var t := box_regions(32, 32, 16, 16, 8)
-	_fill_r(img, t["front"], outfit)
-	_fill_r(img, t["back"], outfit)
-	_fill_r(img, t["px"], outfit, 0.05, 0.9)
-	_fill_r(img, t["nx"], outfit, 0.05, 0.9)
+	var base := shirt if top == "vest" else outfit
 	_fill_r(img, t["top"], outfit)
 	_fill_r(img, t["bottom"], outfit, 0.05, 0.8)
 	var tf: Rect2i = t["front"]
 	var around: Array[Rect2i] = [tf, t["back"], t["px"], t["nx"]]
+	for r: Rect2i in around:
+		var dk := 0.9 if (r == t["px"] or r == t["nx"]) else 1.0
+		_fill_r(img, r, outfit if top != "vest" or r != tf else base, 0.05, dk)
 	var tl := trim.lerp(white, 0.25)
-	if armor:
-		for r: Rect2i in around:
-			for y: int in [2, 3, 6, 7]:
+	match top:
+		"armor":
+			for r: Rect2i in around:
+				for y: int in [2, 3, 6, 7]:
+					for x in r.size.x:
+						_at(img, r, x, y, _mul(trim, 0.6) if (x % 4 == 1 and (y == 3 or y == 7)) else trim)
+				for y: int in [12, 13]:
+					for x in r.size.x:
+						_at(img, r, x, y, Color(0.23, 0.15, 0.09))
+			for y in range(3, 11):
+				if y == 6 or y == 7:
+					continue
+				for x in range(6, 10):
+					_at(img, tf, x, y, outfit.lerp(white, 0.2))
+			for p: Vector2i in [Vector2i(7, 12), Vector2i(8, 12), Vector2i(7, 13), Vector2i(8, 13)]:
+				_at(img, tf, p.x, p.y, Color(0.85, 0.69, 0.25))
+		"vest":
+			for y in 12:
+				for x in 16:
+					if x < 5 or x > 10:
+						_at(img, tf, x, y, _mul(outfit, 1.0 + (_nz(x, y) - 0.5) * 0.05))
+				_at(img, tf, 5, y, trim)
+				_at(img, tf, 10, y, trim)
+			for p: Vector2i in [Vector2i(7, 3), Vector2i(7, 6), Vector2i(7, 9)]:
+				_at(img, tf, p.x, p.y, trim.darkened(0.3))
+			for r: Rect2i in around:
 				for x in r.size.x:
-					_at(img, r, x, y, _mul(trim, 0.6) if (x % 4 == 1 and (y == 3 or y == 7)) else trim)
-			for y: int in [12, 13]:
-				for x in r.size.x:
-					_at(img, r, x, y, Color(0.23, 0.15, 0.09))
-		for y in range(3, 11):
-			if y == 6 or y == 7:
-				continue
-			for x in range(6, 10):
-				_at(img, tf, x, y, outfit.lerp(white, 0.2))
-		for p: Vector2i in [Vector2i(7, 12), Vector2i(8, 12), Vector2i(7, 13), Vector2i(8, 13)]:
-			_at(img, tf, p.x, p.y, Color(0.85, 0.69, 0.25))
-	else:
-		for i in 7:
-			_at(img, tf, 11 - i, i, trim)
-			_at(img, tf, 10 - i, i, trim)
-		for x in range(4, 12):
-			_at(img, tf, x, 0, Color(0.96, 0.95, 0.92))
-		for i in 4:
-			_at(img, tf, 12 - i, i, trim)
-		_at(img, tf, 8, 7, tl)
-		_at(img, tf, 9, 7, tl)
-		for y in range(8, 12):
-			_at(img, tf, 8, y, tl)
-		for y in range(8, 11):
-			_at(img, tf, 10, y, tl)
-		for r: Rect2i in around:
-			for x in r.size.x:
-				_at(img, r, x, 12, trim)
-				_at(img, r, x, 13, trim)
-				_at(img, r, x, 14, _mul(outfit, 0.82))
-				_at(img, r, x, 15, _mul(outfit, 0.82))
+					_at(img, r, x, 12, trim)
+					_at(img, r, x, 13, trim)
+					_at(img, r, x, 14, _mul(outfit, 0.82))
+					_at(img, r, x, 15, _mul(outfit, 0.82))
+		_:  # robe / dopo
+			for i in 7:
+				_at(img, tf, 11 - i, i, trim)
+				_at(img, tf, 10 - i, i, trim)
+			for x in range(4, 12):
+				_at(img, tf, x, 0, Color(0.96, 0.95, 0.92))
+			for i in 4:
+				_at(img, tf, 12 - i, i, trim)
+			_at(img, tf, 8, 7, tl)
+			_at(img, tf, 9, 7, tl)
+			for y in range(8, 12):
+				_at(img, tf, 8, y, tl)
+			for y in range(8, 11):
+				_at(img, tf, 10, y, tl)
+			if top == "dopo":
+				for r: Rect2i in around:
+					for x in r.size.x:
+						_at(img, r, x, 12, tl if x % 2 == 0 else trim)
+			else:
+				for r: Rect2i in around:
+					for x in r.size.x:
+						_at(img, r, x, 12, trim)
+						_at(img, r, x, 13, trim)
+						_at(img, r, x, 14, _mul(outfit, 0.82))
+						_at(img, r, x, 15, _mul(outfit, 0.82))
 
 	# 팔 (소매 + 손)
+	var sleeve := shirt if top == "vest" else outfit
 	var a := box_regions(80, 32, 6, 16, 6)
 	for k: String in ["front", "back", "px", "nx"]:
 		var r: Rect2i = a[k]
 		var dk := 0.9 if (k == "px" or k == "nx") else 1.0
 		for y in 16:
 			for x in 6:
-				var c := outfit if y < 11 else (trim if y == 11 else skin_c)
-				if armor and y < 3:
+				var c := sleeve if y < 11 else (trim if y == 11 else skin_c)
+				if top == "armor" and y < 3:
 					c = trim
 				_at(img, r, x, y, _mul(c, dk * (1.0 + (_nz(r.position.x + x, r.position.y + y) - 0.5) * 0.05)))
-	_fill_r(img, a["top"], trim if armor else outfit)
+	_fill_r(img, a["top"], trim if top == "armor" else sleeve)
 	_fill_r(img, a["bottom"], skin_c)
 
-	# 다리 (바지 + 신발)
+	# 다리 (바지 + 신발). 도포는 위쪽이 긴 옷자락.
 	var g := box_regions(0, 32, 8, 14, 8)
 	for k: String in ["front", "back", "px", "nx"]:
 		var r: Rect2i = g[k]
@@ -220,11 +275,13 @@ static func skin(skin_c: Color, hair: Color, outfit: Color, trim: Color, eye_tin
 		for y in 14:
 			for x in 8:
 				var c := pants if y < 10 else shoe
+				if top == "dopo" and y < 7:
+					c = outfit if y < 6 else trim
 				_at(img, r, x, y, _mul(c, dk * (1.0 + (_nz(r.position.x + x, r.position.y + y) - 0.5) * 0.05)))
 		if k == "front":
 			for x in range(1, 7):
 				_at(img, r, x, 10, shoe.lerp(white, 0.15))
-	_fill_r(img, g["top"], pants)
+	_fill_r(img, g["top"], outfit if top == "dopo" else pants)
 	_fill_r(img, g["bottom"], shoe)
 
 	img.generate_mipmaps()
@@ -397,68 +454,6 @@ static func ring_glow() -> Texture2D:
 	return t
 
 
-## 캐릭터 얼굴 (16px): 앞머리, 눈썹, 2x3 눈 + 하이라이트, 볼터치, 입.
-static func face(skin: Color, hair: Color, angry: bool) -> Texture2D:
-	var key := "face_%s_%s_%s" % [skin.to_html(), hair.to_html(), angry]
-	if _cache.has(key):
-		return _cache[key]
-	var img := _img(16, 16, skin)
-	var dark := Color(0.08, 0.06, 0.08)
-	img.fill_rect(Rect2i(0, 0, 16, 4), hair)
-	img.fill_rect(Rect2i(0, 4, 2, 6), hair)
-	img.fill_rect(Rect2i(14, 4, 2, 6), hair)
-	img.fill_rect(Rect2i(5, 4, 2, 1), hair)
-	img.fill_rect(Rect2i(10, 4, 1, 1), hair)
-	var brow := hair.darkened(0.3)
-	if angry:
-		img.fill_rect(Rect2i(3, 6, 2, 1), brow)
-		img.fill_rect(Rect2i(5, 7, 2, 1), brow)
-		img.fill_rect(Rect2i(9, 7, 2, 1), brow)
-		img.fill_rect(Rect2i(11, 6, 2, 1), brow)
-	else:
-		img.fill_rect(Rect2i(3, 6, 3, 1), brow)
-		img.fill_rect(Rect2i(10, 6, 3, 1), brow)
-	img.fill_rect(Rect2i(4, 8, 2, 3), dark)
-	img.fill_rect(Rect2i(10, 8, 2, 3), dark)
-	img.set_pixel(4, 8, Color.WHITE)
-	img.set_pixel(10, 8, Color.WHITE)
-	img.fill_rect(Rect2i(2, 11, 2, 1), Color(1.0, 0.6, 0.6))
-	img.fill_rect(Rect2i(12, 11, 2, 1), Color(1.0, 0.6, 0.6))
-	img.fill_rect(Rect2i(7, 13, 2, 1), Color(0.65, 0.22, 0.22))
-	if angry:
-		img.set_pixel(6, 12, Color(0.65, 0.22, 0.22))
-	return _tex(key, img)
-
-
-## 몸통 앞면 옷 그림 (16px). robe = 한복 깃·동정·고름·띠, armor = 비늘 띠 갑옷.
-static func torso(outfit: Color, trim: Color, style: String) -> Texture2D:
-	var key := "torso_%s_%s_%s" % [outfit.to_html(), trim.to_html(), style]
-	if _cache.has(key):
-		return _cache[key]
-	var img := _img(16, 16, outfit)
-	var shade := outfit.darkened(0.15)
-	img.fill_rect(Rect2i(0, 0, 1, 16), shade)
-	img.fill_rect(Rect2i(15, 0, 1, 16), shade)
-	if style == "armor":
-		for y: int in [2, 6, 10]:
-			img.fill_rect(Rect2i(1, y, 14, 2), trim)
-			for x in range(1, 15, 3):
-				img.set_pixel(x, y + 1, trim.darkened(0.3))
-		img.fill_rect(Rect2i(6, 3, 4, 9), outfit.lightened(0.15))
-	else:
-		# 왼쪽 위에서 가운데로 내려오는 깃 + 흰 동정
-		for i in 8:
-			img.fill_rect(Rect2i(3 + i, i, 2, 1), trim)
-		img.fill_rect(Rect2i(3, 0, 2, 1), Color(0.97, 0.96, 0.92))
-		img.fill_rect(Rect2i(10, 0, 3, 1), trim)
-		img.fill_rect(Rect2i(11, 1, 2, 2), trim)
-		# 고름
-		img.fill_rect(Rect2i(10, 8, 1, 4), trim.lightened(0.2))
-	img.fill_rect(Rect2i(1, 12, 14, 2), trim)
-	img.fill_rect(Rect2i(7, 12, 2, 3), trim.lightened(0.25))
-	return _tex(key, img)
-
-
 static func _disc(img: Image, cx: float, cy: float, rx: float, ry: float, col: Color) -> void:
 	for y in range(int(cy - ry) - 1, int(cy + ry) + 2):
 		for x in range(int(cx - rx) - 1, int(cx + rx) + 2):
@@ -476,91 +471,3 @@ static func _stroke(img: Image, a: Vector2, b: Vector2, w: float, col: Color) ->
 		var p := a.lerp(b, float(i) / float(steps))
 		_disc(img, p.x, p.y, w * 0.5, w * 0.5, col)
 
-
-## 장난감 피규어 인쇄 얼굴 (128x64, 투명 배경): 점 눈 + 하이라이트, 눈썹, 웃는 입(화난 얼굴은 찡그린 입).
-static func toy_face(angry: bool) -> Texture2D:
-	var key := "toyface_%s" % angry
-	if _cache.has(key):
-		return _cache[key]
-	var img := _img(128, 64, Color(0, 0, 0, 0))
-	var ink := Color(0.07, 0.06, 0.06)
-	_disc(img, 52.0, 26.0, 4.5, 6.0, ink)
-	_disc(img, 76.0, 26.0, 4.5, 6.0, ink)
-	img.fill_rect(Rect2i(51, 22, 2, 2), Color.WHITE)
-	img.fill_rect(Rect2i(75, 22, 2, 2), Color.WHITE)
-	if angry:
-		_stroke(img, Vector2(45, 15), Vector2(57, 19), 2.5, ink)
-		_stroke(img, Vector2(83, 15), Vector2(71, 19), 2.5, ink)
-		var prev := Vector2(56, 47)
-		for i in range(1, 11):
-			var t := float(i) / 10.0
-			var p := Vector2(lerpf(56.0, 72.0, t), 47.0 - sin(t * PI) * 3.0)
-			_stroke(img, prev, p, 2.5, ink)
-			prev = p
-	else:
-		_stroke(img, Vector2(47, 16), Vector2(56, 15), 2.5, ink)
-		_stroke(img, Vector2(72, 15), Vector2(81, 16), 2.5, ink)
-		var prev2 := Vector2(64.0 + cos(0.15 * PI) * 10.0, 38.0 + sin(0.15 * PI) * 10.0)
-		for i in range(1, 13):
-			var a := lerpf(0.15 * PI, 0.85 * PI, float(i) / 12.0)
-			var p2 := Vector2(64.0 + cos(a) * 10.0, 38.0 + sin(a) * 10.0)
-			_stroke(img, prev2, p2, 2.5, ink)
-			prev2 = p2
-	img.generate_mipmaps()
-	var tex := ImageTexture.create_from_image(img)
-	_cache[key] = tex
-	return tex
-
-
-## 장난감 피규어 몸통 인쇄 (64x64). robe = 한복 깃·동정·고름, armor = 갑옷 띠 + 가슴 장식. 아래에 띠.
-static func toy_torso(outfit: Color, trim: Color, style: String) -> Texture2D:
-	var key := "toytorso_%s_%s_%s" % [outfit.to_html(), trim.to_html(), style]
-	if _cache.has(key):
-		return _cache[key]
-	var img := _img(64, 64, outfit)
-	if style == "armor":
-		for y: int in [9, 24, 39]:
-			img.fill_rect(Rect2i(4, y, 56, 7), trim)
-		img.fill_rect(Rect2i(24, 11, 16, 35), outfit.lerp(Color.WHITE, 0.2))
-		_disc(img, 32.0, 28.0, 4.5, 4.5, trim)
-	else:
-		_stroke(img, Vector2(15, 0), Vector2(35, 31), 7.0, trim)
-		_stroke(img, Vector2(18, 0), Vector2(26, 12), 3.0, Color(0.96, 0.95, 0.9))
-		_stroke(img, Vector2(49, 0), Vector2(40, 15), 5.0, trim)
-		var tie := trim.lerp(Color.WHITE, 0.3)
-		_stroke(img, Vector2(38, 32), Vector2(41, 48), 2.5, tie)
-		_stroke(img, Vector2(38, 32), Vector2(35, 47), 2.5, tie)
-	img.fill_rect(Rect2i(0, 50, 64, 8), trim)
-	return _tex(key, img)
-
-
-## 오리지널 피규어 인쇄 얼굴 (64x64, 투명): 큰 타원 눈 + 하이라이트, 눈썹, 볼터치, 작은 입.
-static func chibi_face(angry: bool) -> Texture2D:
-	var key := "chibiface_%s" % angry
-	if _cache.has(key):
-		return _cache[key]
-	var img := _img(64, 64, Color(0, 0, 0, 0))
-	var ink := Color(0.1, 0.07, 0.08)
-	_disc(img, 12.0, 45.0, 5.0, 2.5, Color(1.0, 0.47, 0.51, 0.55))
-	_disc(img, 52.0, 45.0, 5.0, 2.5, Color(1.0, 0.47, 0.51, 0.55))
-	_disc(img, 21.0, 35.0, 4.0, 6.0, ink)
-	_disc(img, 43.0, 35.0, 4.0, 6.0, ink)
-	_disc(img, 20.0, 32.0, 1.6, 1.6, Color.WHITE)
-	_disc(img, 42.0, 32.0, 1.6, 1.6, Color.WHITE)
-	if angry:
-		_stroke(img, Vector2(15, 24), Vector2(26, 27), 2.2, ink)
-		_stroke(img, Vector2(49, 24), Vector2(38, 27), 2.2, ink)
-		_stroke(img, Vector2(28, 50), Vector2(36, 50), 2.2, ink)
-	else:
-		_stroke(img, Vector2(16, 25), Vector2(25, 24), 2.2, ink)
-		_stroke(img, Vector2(39, 24), Vector2(48, 25), 2.2, ink)
-		var prev := Vector2(32.0 + cos(0.15 * PI) * 4.0, 46.0 + sin(0.15 * PI) * 4.0)
-		for i in range(1, 9):
-			var a := lerpf(0.15 * PI, 0.85 * PI, float(i) / 8.0)
-			var p := Vector2(32.0 + cos(a) * 4.0, 46.0 + sin(a) * 4.0)
-			_stroke(img, prev, p, 2.2, ink)
-			prev = p
-	img.generate_mipmaps()
-	var tex := ImageTexture.create_from_image(img)
-	_cache[key] = tex
-	return tex
