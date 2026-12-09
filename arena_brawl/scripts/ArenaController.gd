@@ -15,6 +15,8 @@ const TEAM_COLORS := [Color(0.3, 0.6, 1.0), Color(1.0, 0.3, 0.25)]
 ## 진형: 양 끝(x = ∓)에서 앞줄 3명·뒷줄 3명. 0번(플레이어)은 앞줄 가운데.
 const FORMATION := [Vector2(5.6, 0.0), Vector2(5.6, -3.4), Vector2(5.6, 3.4), Vector2(7.4, -1.7), Vector2(7.4, 1.7), Vector2(7.4, -4.6)]
 const COUNTDOWN_FROM := 5
+const INTRO_TEAM_TIME := 2.6
+const INTRO_WIDE_TIME := 3.2
 
 const DAY_SKY := Color(0.62, 0.8, 0.95)
 const DAY_AMBIENT := Color(0.85, 0.88, 0.95)
@@ -49,9 +51,10 @@ var _mat_dark_wood: StandardMaterial3D
 var _mat_roof: StandardMaterial3D
 var _mat_red: StandardMaterial3D
 var _cam_focus := Vector3.ZERO
-## 카운트다운 연출 컷: 0 = 청팀 진영 시점, 1 = 홍팀 진영 시점, -1 = 평소 추적 시점.
+## 경기 전 항공 연출 컷: 0 = 청팀 훑기, 1 = 홍팀 훑기, 2 = 광장 전체 무빙샷, -1 = 평소 추적 시점.
 var _intro_shot := -1
 var _intro_t := 0.0
+var _intro_skip := false
 ## 컷에서 평소 시점으로 부드럽게 넘어갈 때 쓰는 시작 위치와 진행도(1 → 0).
 var _blend_from := Transform3D.IDENTITY
 var _blend := 0.0
@@ -122,27 +125,40 @@ func _update_camera(delta: float) -> void:
 		target.y = 0.0
 		_cam_focus = _cam_focus.lerp(target, 1.0 - exp(-delta * 5.0))
 	if _intro_shot >= 0:
-		# 항공 컷: 그 팀 진영 위 높은 곳에서 내려다보며 드론처럼 천천히 돌아 내려온다
 		_intro_t += delta
-		var side := -1.0 if _intro_shot == 0 else 1.0
-		var p := smoothstep(0.0, 1.0, minf(_intro_t / 1.6, 1.0))
-		var c := Vector3(side * 6.2, 0.0, 0.0)
-		var a := lerpf(1.05, 0.55, p)
-		var r := lerpf(8.5, 7.0, p)
-		var eye := c + Vector3(side * r * cos(a), lerpf(12.5, 9.5, p), r * sin(a))
-		camera.look_at_from_position(eye, c + Vector3(-side * 0.6, 0.0, 1.6))
+		_intro_camera()
 	else:
 		camera.look_at_from_position(_cam_focus + CAM_OFFSET, _cam_focus + CAM_LOOK)
-		if _blend > 0.0:
-			_blend = maxf(_blend - delta / 0.9, 0.0)
-			var k := smoothstep(0.0, 1.0, _blend)
-			camera.global_transform = camera.global_transform.interpolate_with(_blend_from, k)
+	if _blend > 0.0:
+		_blend = maxf(_blend - delta / 0.8, 0.0)
+		var k := smoothstep(0.0, 1.0, _blend)
+		camera.global_transform = camera.global_transform.interpolate_with(_blend_from, k)
 	if _shake > 0.0:
 		_shake = move_toward(_shake, 0.0, delta * 2.5)
 		camera.position += Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * _shake * 0.3
 
 
+## 항공 연출 카메라. 팀 훑기는 진영 위 높은 곳에서 대열을 따라 쫙 미끄러지고,
+## 전체 무빙샷은 광장 위를 청팀 쪽에서 홍팀 쪽으로 크게 돌아 넘어간다.
+func _intro_camera() -> void:
+	if _intro_shot == 2:
+		var p := smoothstep(0.0, 1.0, minf(_intro_t / INTRO_WIDE_TIME, 1.0))
+		var a := lerpf(-0.95, 0.95, p)
+		var eye := Vector3(sin(a) * 17.0, lerpf(15.0, 12.5, sin(p * PI) * 0.6 + p * 0.4), cos(a) * 15.0)
+		camera.look_at_from_position(eye, Vector3(0.0, 0.0, 0.3))
+		return
+	var side := -1.0 if _intro_shot == 0 else 1.0
+	var p2 := smoothstep(0.0, 1.0, minf(_intro_t / INTRO_TEAM_TIME, 1.0))
+	var z := lerpf(-5.5, 5.0, p2) if _intro_shot == 0 else lerpf(5.0, -5.5, p2)
+	var x := side * 6.4
+	var eye2 := Vector3(x + side * 4.2, lerpf(10.5, 8.5, p2), z + 3.2)
+	camera.look_at_from_position(eye2, Vector3(x - side * 0.4, 0.0, z * 0.85))
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	if _intro_shot >= 0 and not _intro_skip and (event.is_action_pressed("attack") or event.is_action_pressed("ui_accept")):
+		_intro_skip = true  # 연출 건너뛰기
+		return
 	if event.is_action_pressed("pause") and not _match_over:
 		_set_paused(not get_tree().paused)
 	elif event.is_action_pressed("restart") and not get_tree().paused:
@@ -824,25 +840,21 @@ func _spawn_damage_text(pos: Vector3, text: String, color: Color) -> void:
 # 매치 흐름
 # ---------------------------------------------------------------------------
 
-## 양 끝 진형에서 5 4 3 2 1 → "돌격!" 신호와 함께 모두 광장 가운데로 달려든다.
+## 항공 연출(청팀 훑기 → 광장 전체 무빙샷 → 홍팀 훑기) 뒤, 내 캐릭터 시점에서 5 4 3 2 1 → "돌격!".
+## 연출 중 공격 키/엔터로 건너뛸 수 있다.
 func _start_countdown() -> void:
 	Sfx.music("")
+	for b: Brawler in fighters:
+		b.facing = Vector3(1.0 if b.team == 0 else -1.0, 0.0, 0.0)
+	await _intro_cut(0, INTRO_TEAM_TIME)
+	await _intro_cut(2, INTRO_WIDE_TIME)
+	await _intro_cut(1, INTRO_TEAM_TIME)
+	# 평소 시점으로 부드럽게 돌아와 카운트다운
+	_blend_from = camera.global_transform
+	_blend = 1.0
+	_intro_shot = -1
+	_show_banner("청팀  VS  홍팀 · 신호가 울리면 광장 가운데로!", Color(1.0, 0.92, 0.7))
 	for n in range(COUNTDOWN_FROM, 0, -1):
-		# 5·4 = 청팀 진영 항공 시점, 3·2 = 홍팀 진영 항공 시점, 1 = 내 캐릭터로 돌아오기
-		var shot := 0 if n > 3 else (1 if n > 1 else -1)
-		if shot != _intro_shot:
-			if shot < 0:
-				_blend_from = camera.global_transform
-				_blend = 1.0
-			else:
-				_intro_t = 0.0
-				_show_team_card(shot)
-				var d := 0.0
-				for b: Brawler in fighters:
-					if b.team == shot:
-						b.battle_cry(d)
-						d += 0.08
-			_intro_shot = shot
 		_big_label.text = str(n)
 		_big_label.modulate = Color(1.0, 0.4, 0.3) if n <= 3 else Color.WHITE
 		_big_label.pivot_offset = _big_label.size * 0.5
@@ -850,9 +862,7 @@ func _start_countdown() -> void:
 		var tw := create_tween()
 		tw.tween_property(_big_label, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 		Sfx.play("beep", null, -4.0 if n > 1 else -1.0, 0.0)
-		for b: Brawler in fighters:
-			b.facing = Vector3(1.0 if b.team == 0 else -1.0, 0.0, 0.0)
-		await get_tree().create_timer(0.8).timeout
+		await get_tree().create_timer(0.8, false).timeout
 	_big_label.modulate = Color(1.0, 0.85, 0.35)
 	_big_label.text = "돌격!"
 	Sfx.play("go", null, 0.0, 0.0)
@@ -978,7 +988,30 @@ func _build_hud() -> void:
 	root.add_child(hint)
 
 
-## 진영 시점 컷 위에 띄우는 팀 소개 띠: 화면 옆에서 미끄러져 들어와 잠시 머물다 사라진다.
+## 항공 컷 하나를 보여 주고 끝날 때까지(또는 건너뛸 때까지) 기다린다.
+func _intro_cut(shot: int, duration: float) -> void:
+	if _intro_skip:
+		return
+	if _intro_shot >= 0:
+		_blend_from = camera.global_transform
+		_blend = 1.0
+	_intro_shot = shot
+	_intro_t = 0.0
+	if shot == 2:
+		_show_banner("성문 광장 · 청팀 6  VS  홍팀 6", Color(1.0, 0.92, 0.7))
+		Sfx.play("swing_heavy", null, -8.0, 0.0)
+	else:
+		_show_team_card(shot)
+		var d := 0.5
+		for b: Brawler in fighters:
+			if b.team == shot:
+				b.battle_cry(d)
+				d += 0.22
+	while _intro_t < duration and not _intro_skip:
+		await get_tree().process_frame
+
+
+## 팀 훑기 컷 위에 띄우는 팀 소개 띠: 화면 옆에서 미끄러져 들어와 잠시 머물다 사라진다.
 func _show_team_card(team: int) -> void:
 	var col: Color = TEAM_COLORS[team]
 	var band := ColorRect.new()
@@ -1008,7 +1041,7 @@ func _show_team_card(team: int) -> void:
 	band.position.x = -vp_w if team == 0 else vp_w
 	var tw := band.create_tween()
 	tw.tween_property(band, "position:x", 0.0, 0.25).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	tw.tween_interval(1.05)
+	tw.tween_interval(INTRO_TEAM_TIME - 0.6)
 	tw.tween_property(band, "modulate:a", 0.0, 0.25)
 	tw.tween_callback(band.queue_free)
 	Sfx.play("swing_heavy", null, -6.0, 0.0)
@@ -1031,7 +1064,7 @@ func _update_hud() -> void:
 	var warn := match_running and time_left <= 10.0
 	_timer_label.modulate = Color(1.0, 0.35, 0.3) if warn else Color.WHITE
 	if not match_running and not _match_over:
-		_phase_label.text = "양 진영 준비"
+		_phase_label.text = "J · 클릭 · Enter: 연출 건너뛰기" if _intro_shot >= 0 else "양 진영 준비"
 	else:
 		_phase_label.text = "밤 · 등불 난전" if is_night else "낮 · 해 질 녘까지 %d초" % maxi(0, ceili(time_left - NIGHT_AT))
 	_team_labels[0].text = "청팀 %d" % team_score(0)

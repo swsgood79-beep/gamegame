@@ -91,5 +91,5 @@ npx cap sync
 ## 별도 프로젝트: 성문 광장 난투 (`arena_brawl/`, Godot 4.3+)
 - 웹 게임과 무관한 Godot 프로젝트. 설명은 `arena_brawl/README.md`. 노드는 전부 코드로 생성.
 - 흐름: `Menu.tscn`(MenuController: 제목·경기 준비·꾸미기) → `Main.tscn`(ArenaController: 맵·조명·매치·HUD·일시정지·결과) → 메뉴.
-- 6 대 6 팀전: 양 끝 진형 → 5초 카운트다운 → "돌격!". `Brawler.team`(0 청팀=플레이어, 1 홍팀)으로 아군 판정 제외, 팀 점수 합으로 승패.
+- 6 대 6 팀전: 양 끝 진형 → 항공 연출(`_intro_cut`: 청팀 훑기 → 전체 무빙샷 → 홍팀 훑기) → 5초 카운트다운 → "돌격!". `Brawler.team`(0 청팀=플레이어, 1 홍팀)으로 아군 판정 제외, 팀 점수 합으로 승패.
 - `FighterData.gd`(Resource, `look` = 외형) · `Brawler.gd`(CharacterBody3D, 스킨 아틀라스 상자 몸) · `Appearance.gd`(꾸미기 목록) · `GameState.gd`(정적 상태 + `user://profile.cfg`) · `Sfx.gd`(코드 합성 소리) · `PixelTex.gd`(도트 텍스처, `skin(look)` 128px 아틀라스).
