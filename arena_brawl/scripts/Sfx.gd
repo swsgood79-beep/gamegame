@@ -52,7 +52,7 @@ static func apply_volume() -> void:
 
 ## 메뉴에서 미리 만들어 두면 경기 중에 끊기지 않는다.
 static func warm_up() -> void:
-	for n: String in ["swing", "swing_heavy", "hit", "hit_heavy", "ko", "dash", "beep", "go", "crown", "click", "respawn", "skill"]:
+	for n: String in ["swing", "swing_heavy", "hit", "hit_heavy", "ko", "dash", "beep", "go", "crown", "click", "respawn", "skill", "smash", "whirl", "charge"]:
 		_stream(n)
 	_stream("music_day")
 	_stream("music_night")
@@ -105,6 +105,12 @@ static func _stream(sound: String) -> AudioStreamWAV:
 			w = _wav(_thump(0.24, 120.0, 40.0, 0.8), RATE)
 		"ko":
 			w = _wav(_ko(), RATE)
+		"smash":
+			w = _wav(_smash(), RATE)
+		"whirl":
+			w = _wav(_whoosh(0.6, 0.6, 1.3), RATE)
+		"charge":
+			w = _wav(_tone([392.0, 587.0, 784.0], 0.3, 7.0, 0.3), RATE)
 		"beep":
 			w = _wav(_tone([660.0], 0.14, 18.0, 0.5), RATE)
 		"go":
@@ -178,6 +184,15 @@ static func _thump(dur: float, f0: float, f1: float, noise: float) -> PackedFloa
 		var click := rng.randf_range(-1.0, 1.0) * exp(-t * 90.0) * noise
 		out[i] = (body * 0.9 + click) * 0.8
 	return out
+
+
+## 마무리 강타: 묵직한 쿵 + 쇳소리.
+static func _smash() -> PackedFloat32Array:
+	var a := _thump(0.38, 95.0, 30.0, 1.0)
+	var b := _tone([523.0, 784.0, 1568.0], 0.38, 14.0, 0.28)
+	for i in a.size():
+		a[i] = a[i] * 1.1 + b[i] * 0.6
+	return a
 
 
 static func _ko() -> PackedFloat32Array:

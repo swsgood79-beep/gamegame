@@ -27,7 +27,20 @@ const CHIBI_SKIN := Color(1.0, 0.84, 0.72)
 static var _outline_mat: StandardMaterial3D
 static var _rbox_cache: Dictionary = {}
 
-enum Action { NONE, ATTACK, SKILL }
+enum Action { NONE, ATTACK, SKILL, SPECIAL }
+
+## 기본 공격 3단 콤보: 단계별 피해·넉백 배율. 1·2타는 제자리 경직, 3타(마무리)는 띄워 날린다.
+const COMBO_DMG := [1.0, 1.15, 1.8]
+const COMBO_KB := [0.3, 0.4, 1.6]
+const COMBO_STUN := [0.32, 0.36, 0.75]
+const COMBO_GRACE := 0.45
+## 무기별 특수기 [이름, 쿨타임, 선딜, 지속]
+const SPECIALS := {
+	"greatsword": ["회전베기", 7.0, 0.3, 0.75],
+	"spear": ["연환 찌르기", 6.5, 0.22, 0.62],
+	"twin_blade": ["칼바람 난무", 7.0, 0.18, 0.75],
+	"fan": ["회오리", 7.5, 0.25, 0.35],
+}
 
 @export var data: FighterData
 @export var is_player := false
@@ -64,6 +77,20 @@ var _night := false
 var _aura_boost := 0.0
 var _flash := 0.0
 var _strike_flash := 0.0
+
+# 타격감 / 콤보 / 특수기
+var _combo := 0
+var _combo_window := 0.0
+var _cur_step := 0
+var _swing_dir := 1.0
+var _stun := 0.0
+var _freeze := 0.0
+var _special_cd := 0.0
+var _special_timer := 0.0
+var _special_tick := 0.0
+var _special_count := 0
+## 마지막으로 맞은 공격이 띄우기(마무리 일격)였는지: 데미지 숫자 연출용
+var last_hit_big := false
 
 # AI
 var _ai_target: Brawler
@@ -135,7 +162,14 @@ func apply_data(new_data: FighterData) -> void:
 func _physics_process(delta: float) -> void:
 	if arena == null:
 		return
+	# 히트 프리즈: 맞힌 쪽·맞은 쪽이 잠깐 멈칫한다
+	if _freeze > 0.0:
+		_freeze -= delta
+		return
 	_attack_cd = maxf(_attack_cd - delta, 0.0)
+	_special_cd = maxf(_special_cd - delta, 0.0)
+	_combo_window = maxf(_combo_window - delta, 0.0)
+	_stun = maxf(_stun - delta, 0.0)
 	_skill_cd = maxf(_skill_cd - delta, 0.0)
 	_dash_cd = maxf(_dash_cd - delta, 0.0)
 	_invuln = maxf(_invuln - delta, 0.0)
@@ -154,6 +188,8 @@ func _physics_process(delta: float) -> void:
 		return
 
 	var move_dir: Vector3 = _player_input(delta) if is_player else _ai_update(delta)
+	if _stun > 0.0:
+		move_dir = Vector3.ZERO
 
 	var vel := Vector3.ZERO
 	if _dash_timer > 0.0:
@@ -163,12 +199,16 @@ func _physics_process(delta: float) -> void:
 		vel = facing * (data.skill_range / SKILL_DASH_TIME)
 		_skill_timer -= delta
 		_skill_sweep()
+	elif _special_timer > 0.0:
+		vel = _special_update(delta, move_dir)
 	else:
 		var spd := data.move_speed
 		if _pending != Action.NONE:
 			spd *= WINDUP_MOVE_MULT
 		vel = move_dir * spd
 		# 전조 중에는 방향 고정(표시된 범위 그대로 맞도록)
+		if _stun > 0.0:
+			spd = 0.0
 		if is_player and _pending == Action.NONE and move_dir.length_squared() > 0.01:
 			facing = _turn_toward(facing, move_dir.normalized(), delta, 30.0)
 
@@ -184,6 +224,8 @@ func _physics_process(delta: float) -> void:
 			_release_action()
 
 	rig.rotation.y = atan2(-facing.x, -facing.z)
+	if _special_timer > 0.0 and data.weapon_kind == "greatsword":
+		_body_root.rotation.y += delta * TAU * 2.6  # 회전베기: 팽이처럼
 
 
 func _player_input(delta: float) -> Vector3:
@@ -193,6 +235,8 @@ func _player_input(delta: float) -> Vector3:
 		start_dash(dir)
 	if Input.is_action_just_pressed("skill"):
 		start_skill()
+	if Input.is_action_just_pressed("special"):
+		start_special()
 	if Input.is_action_just_pressed("attack"):
 		_attack_buffer = 0.18
 	if _attack_buffer > 0.0:
@@ -203,7 +247,8 @@ func _player_input(delta: float) -> Vector3:
 
 
 func _can_act() -> bool:
-	return alive and _pending == Action.NONE and _dash_timer <= 0.0 and _skill_timer <= 0.0
+	return alive and _pending == Action.NONE and _dash_timer <= 0.0 and _skill_timer <= 0.0 \
+			and _special_timer <= 0.0 and _stun <= 0.0
 
 
 func start_attack() -> bool:
@@ -211,17 +256,47 @@ func start_attack() -> bool:
 		return false
 	_aim_assist(data.attack_range + 1.0)
 	_pending = Action.ATTACK
-	_windup_total = data.windup_time
+	# 콤보 이어 치기: 직전 타격 뒤 짧은 시간 안에 누르면 다음 단계(선딜 짧아짐)
+	_cur_step = _combo if _combo_window > 0.0 else 0
+	_swing_dir = -1.0 if _cur_step == 1 else 1.0
+	_windup_total = data.windup_time * ([1.0, 0.55, 0.85][_cur_step] as float)
 	_windup_timer = _windup_total
 	_show_telegraph(false)
+	telegraph_zone.scale = Vector3.ONE * (1.15 if _cur_step == 2 else 1.0)
 	_weapon_windup(_windup_total)
 	return true
+
+
+## 무기별 특수기(L/E). 쿨타임이 길고, 쓰는 동안은 맞아도 밀리지 않는다(슈퍼아머).
+func start_special() -> bool:
+	if not _can_act() or _special_cd > 0.0:
+		return false
+	var info: Array = SPECIALS[data.weapon_kind]
+	_aim_assist(4.5)
+	_pending = Action.SPECIAL
+	_windup_total = info[2]
+	_windup_timer = _windup_total
+	_aura_boost = 1.0
+	_weapon_windup(_windup_total)
+	if arena:
+		arena.show_skill_name(self, info[0])
+	Sfx.play("charge", global_position, -3.0)
+	return true
+
+
+func special_name() -> String:
+	return SPECIALS[data.weapon_kind][0]
+
+
+func special_cd_left() -> float:
+	return _special_cd
 
 
 func start_skill() -> bool:
 	if not _can_act() or _skill_cd > 0.0:
 		return false
 	_aim_assist(data.skill_range + 1.0)
+	telegraph_zone.scale = Vector3.ONE
 	_pending = Action.SKILL
 	_windup_total = data.skill_windup
 	_windup_timer = _windup_total
@@ -231,7 +306,7 @@ func start_skill() -> bool:
 
 
 func start_dash(dir: Vector3) -> bool:
-	if not alive or _dash_cd > 0.0 or _dash_timer > 0.0 or _skill_timer > 0.0:
+	if not alive or _dash_cd > 0.0 or _dash_timer > 0.0 or _skill_timer > 0.0 or _special_timer > 0.0 or _stun > 0.0:
 		return false
 	if dir.length_squared() < 0.01:
 		dir = facing
@@ -259,8 +334,17 @@ func _release_action() -> void:
 	var act := _pending
 	_pending = Action.NONE
 	if act == Action.ATTACK:
-		_attack_cd = data.attack_interval
-		_perform_strike()
+		if _cur_step < 2:
+			_attack_cd = data.attack_interval * 0.5
+			_combo = _cur_step + 1
+			_combo_window = _attack_cd + COMBO_GRACE
+		else:
+			_attack_cd = data.attack_interval * 1.25
+			_combo = 0
+			_combo_window = 0.0
+		_perform_strike(_cur_step)
+	elif act == Action.SPECIAL:
+		_begin_special()
 	elif act == Action.SKILL:
 		_skill_cd = data.skill_cooldown
 		_skill_timer = SKILL_DASH_TIME
@@ -272,34 +356,172 @@ func _release_action() -> void:
 
 
 ## 전방 부채꼴(거리 attack_range, 각도 attack_arc_deg) 안의 적에게 apply_hit.
-func _perform_strike() -> void:
+## step: 콤보 단계(0·1 = 경직 타격, 2 = 마무리 띄우기).
+func _perform_strike(step: int = 0) -> void:
+	var finisher := step == 2
 	_weapon_swing()
-	Sfx.play("swing_heavy" if data.weapon_kind == "greatsword" else "swing", global_position, -2.0)
-	# 내딛기: 공격 방향으로 반 걸음
-	_knockback += facing * (4.0 if data.weapon_kind == "spear" else 2.5)
+	Sfx.play("swing_heavy" if data.weapon_kind == "greatsword" or finisher else "swing", global_position, -2.0)
+	# 내딛기: 공격 방향으로 반 걸음(마무리는 크게)
+	_knockback += facing * (4.0 if data.weapon_kind == "spear" else 2.5) * (1.8 if finisher else 1.0)
 	_strike_flash = 0.1
 	_tele_sector.visible = true
 	_tele_line.visible = false
 	telegraph_zone.visible = true
-	var half := deg_to_rad(data.attack_arc_deg) * 0.5
-	var hit_any := false
+	var reach := data.attack_range * (1.15 if finisher else 1.0)
+	var arc := data.attack_arc_deg + (20.0 if finisher else 0.0)
+	arena.spawn_slash(global_position, facing, reach + 0.2, arc, data.aura_color, _swing_dir, finisher)
+	var half := deg_to_rad(arc) * 0.5
+	var hits := 0
 	for other: Brawler in arena.fighters:
 		if other == self or not other.alive or other.team == team:
 			continue
 		var to: Vector3 = other.global_position - global_position
 		to.y = 0.0
 		var dist := to.length()
-		if dist > data.attack_range + BODY_RADIUS:
+		if dist > reach + BODY_RADIUS:
 			continue
 		# 몸통 반지름만큼 각도 여유
 		var tolerance := atan2(BODY_RADIUS, maxf(dist, 0.5))
 		if dist > 0.35 and facing.angle_to(to) > half + tolerance:
 			continue
 		var dir: Vector3 = to.normalized() if dist > 0.01 else facing
-		if other.apply_hit(self, data.base_damage, dir, data.knockback_power):
-			hit_any = true
-	if hit_any and is_player:
-		arena.hit_stop(0.06)
+		if other.apply_hit(self, data.base_damage * (COMBO_DMG[step] as float), dir, data.knockback_power * (COMBO_KB[step] as float), COMBO_STUN[step], finisher):
+			hits += 1
+	if hits > 0:
+		_on_strike_landed(finisher)
+
+
+## 맞혔을 때 타격감: 플레이어가 관여하면 화면 전체 히트스톱·흔들림, 아니면 그 캐릭터만 멈칫.
+func _on_strike_landed(big: bool) -> void:
+	if is_player:
+		arena.hit_stop(0.11 if big else 0.055, 0.05)
+		arena.shake(0.45 if big else 0.18)
+		if big:
+			arena.screen_flash(0.18)
+	else:
+		_freeze = 0.09 if big else 0.05
+
+
+# --- 특수기 ---
+
+func _begin_special() -> void:
+	var info: Array = SPECIALS[data.weapon_kind]
+	_special_cd = info[1]
+	_special_timer = info[3]
+	_special_tick = 0.0
+	_special_count = 0
+	telegraph_zone.visible = false
+	match data.weapon_kind:
+		"greatsword":
+			if _pose_tween:
+				_pose_tween.kill()
+			_kill_swing()
+			weapon_node.rotation.y = 1.3  # 칼을 옆으로 펼치고 돈다
+			Sfx.play("whirl", global_position)
+		"twin_blade":
+			_invuln = maxf(_invuln, info[3])
+			Sfx.play("dash", global_position, -2.0)
+		"fan":
+			_weapon_swing()
+			Sfx.play("whirl", global_position)
+			var tor := Tornado.new()
+			tor.owner_brawler = self
+			tor.dir = facing
+			tor.color = data.aura_color
+			tor.process_mode = Node.PROCESS_MODE_PAUSABLE
+			arena.add_child(tor)
+			tor.global_position = global_position + facing * 1.0
+		_:
+			pass
+
+
+## 특수기 진행: 이번 프레임 이동 속도를 돌려준다.
+func _special_update(delta: float, move_dir: Vector3) -> Vector3:
+	_special_timer -= delta
+	_special_tick -= delta
+	var vel := Vector3.ZERO
+	match data.weapon_kind:
+		"greatsword":
+			# 회전베기: 천천히 움직이며 0.25초마다 주변 전체를 벤다. 마지막 바퀴는 크게 날린다.
+			vel = move_dir * data.move_speed * 0.45
+			if _special_tick <= 0.0 and _special_count < 3:
+				_special_tick = 0.25
+				_special_count += 1
+				var last := _special_count == 3
+				arena.spawn_slash(global_position, facing, 2.9, 360.0, data.aura_color, 1.0, last)
+				Sfx.play("swing_heavy", global_position, -4.0)
+				_hit_circle(2.9, data.base_damage * (0.75 if last else 0.45), data.knockback_power * (1.4 if last else 0.25), 0.4, last, false)
+				if last:
+					arena.spawn_shockwave(global_position, 3.2, data.aura_color)
+		"spear":
+			# 연환 찌르기: 제자리에서 다섯 번 빠르게 찌르고, 마지막 한 번은 꿰뚫어 날린다.
+			vel = facing * 0.8
+			if _special_tick <= 0.0 and _special_count < 5:
+				_special_tick = 0.12
+				_special_count += 1
+				var last2 := _special_count == 5
+				_weapon_swing()
+				Sfx.play("swing", global_position, -4.0)
+				arena.spawn_thrust(global_position, facing, data.attack_range + 0.8, data.aura_color, last2)
+				_hit_line(data.attack_range + 0.8, 0.9, data.base_damage * (0.9 if last2 else 0.4), data.knockback_power * (1.7 if last2 else 0.15), 0.35, last2)
+		"twin_blade":
+			# 칼바람 난무: 앞으로 짧게 파고든 뒤 주변을 여섯 번 난도질, 마지막에 띄운다.
+			if _special_count == 0 and _special_timer > 0.55:
+				vel = facing * 13.0
+			if _special_timer <= 0.55 and _special_tick <= 0.0 and _special_count < 6:
+				_special_tick = 0.08
+				_special_count += 1
+				var last3 := _special_count == 6
+				_swing_dir = -_swing_dir
+				_weapon_swing()
+				Sfx.play("swing", global_position, -6.0)
+				arena.spawn_slash(global_position, facing.rotated(Vector3.UP, randf_range(-1.2, 1.2)), 2.2, 160.0, data.aura_color, _swing_dir, last3)
+				_hit_circle(2.3, data.base_damage * (1.1 if last3 else 0.45), data.knockback_power * (1.5 if last3 else -0.2), 0.3, last3, true)
+		_:
+			pass
+	if _special_timer <= 0.0:
+		_special_timer = 0.0
+		_body_root.rotation.y = 0.0
+		_weapon_reset()
+	return vel
+
+
+## 반경 안 모든 적 타격. pull_in = 넉백을 바깥이 아니라 안쪽(음수 kb)으로 받을 때.
+func _hit_circle(radius: float, dmg: float, kb: float, stun: float, launch: bool, _pull_in: bool) -> void:
+	var hits := 0
+	for other: Brawler in arena.fighters:
+		if other == self or not other.alive or other.team == team:
+			continue
+		var to: Vector3 = other.global_position - global_position
+		to.y = 0.0
+		if to.length() > radius + BODY_RADIUS:
+			continue
+		var dir: Vector3 = to.normalized() if to.length() > 0.05 else facing
+		if kb < 0.0:
+			dir = -dir
+		if other.apply_hit(self, dmg, dir, absf(kb), stun, launch):
+			hits += 1
+	if hits > 0:
+		_on_strike_landed(launch)
+
+
+## 앞으로 뻗은 직선(길이 length, 폭 width) 안의 적 타격.
+func _hit_line(length: float, width: float, dmg: float, kb: float, stun: float, launch: bool) -> void:
+	var hits := 0
+	for other: Brawler in arena.fighters:
+		if other == self or not other.alive or other.team == team:
+			continue
+		var to: Vector3 = other.global_position - global_position
+		to.y = 0.0
+		var along := to.dot(facing)
+		if along < -0.3 or along > length + BODY_RADIUS:
+			continue
+		if (to - facing * along).length() > width * 0.5 + BODY_RADIUS:
+			continue
+		if other.apply_hit(self, dmg, facing, kb, stun, launch):
+			hits += 1
+	if hits > 0:
+		_on_strike_landed(launch)
 
 
 ## 돌진 베기: 돌진 경로에 닿은 적을 한 번씩 타격.
@@ -317,24 +539,55 @@ func _skill_sweep() -> void:
 			side = -side
 		var dir := (facing + side * 0.8).normalized()
 		if other.apply_hit(self, data.base_damage * data.skill_damage_mult, dir, data.knockback_power * 1.3):
-			if is_player:
-				arena.hit_stop(0.07)
+			_on_strike_landed(true)
 
 
-func apply_hit(attacker: Brawler, amount: float, dir: Vector3, kb: float) -> bool:
+## stun: 경직 시간(이동·공격 불가). launch: 공중에 띄워 날리는 강타.
+func apply_hit(attacker: Brawler, amount: float, dir: Vector3, kb: float, stun: float = 0.3, launch: bool = false) -> bool:
 	if not alive or _invuln > 0.0:
 		return false
 	hp = maxf(hp - amount, 0.0)
-	_knockback = dir.normalized() * kb
+	var armor := _special_timer > 0.0  # 특수기 중: 밀리지도 멈추지도 않는다
+	if not armor:
+		_knockback = dir.normalized() * kb
+		# 대검 전조 중엔 버티기(경직 없음), 그 밖엔 경직
+		if amount_interrupts() or _pending == Action.NONE or launch:
+			_stun = maxf(_stun, stun)
 	_flash = 1.0
+	_freeze = 0.12 if launch else 0.06
+	last_hit_big = launch
 	_update_hp_bar()
-	Sfx.play("hit_heavy" if amount >= 20.0 else "hit", global_position)
+	Sfx.play("smash" if launch else ("hit_heavy" if amount >= 20.0 else "hit"), global_position)
 	damaged.emit(self, attacker, amount)
 	if hp <= 0.0:
 		_knock_out(attacker)
+	elif launch and not armor:
+		_launch()
 	else:
 		_hit_react()
 	return true
+
+
+## 띄우기: 붕 떠올랐다가 쿵 떨어져 한 번 튕긴다(그동안 경직).
+func _launch() -> void:
+	_cancel_action()
+	if _react_tween:
+		_react_tween.kill()
+	rig.position.y = 0.0
+	_react_tween = create_tween()
+	_react_tween.tween_property(rig, "position:y", 1.1, 0.2).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_react_tween.parallel().tween_property(rig, "rotation:x", 1.1, 0.35)
+	_react_tween.tween_property(rig, "position:y", 0.0, 0.2).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	_react_tween.tween_callback(_land_fx)
+	_react_tween.tween_property(rig, "position:y", 0.25, 0.1).set_ease(Tween.EASE_OUT)
+	_react_tween.tween_property(rig, "position:y", 0.0, 0.1).set_ease(Tween.EASE_IN)
+	_react_tween.tween_property(rig, "rotation:x", 0.0, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+func _land_fx() -> void:
+	if arena and alive:
+		arena.spawn_dust(global_position)
+		Sfx.play("hit", global_position, -8.0)
 
 
 ## 맞았을 때: 뒤로 휘청 + 몸이 찌그러졌다 돌아온다. 전조 중이던 공격은 끊긴다.
@@ -362,6 +615,8 @@ func _knock_out(attacker: Brawler) -> void:
 	_pending = Action.NONE
 	_dash_timer = 0.0
 	_skill_timer = 0.0
+	_special_timer = 0.0
+	_stun = 0.0
 	_strike_flash = 0.0
 	telegraph_zone.visible = false
 	_weapon_reset()
@@ -393,6 +648,9 @@ func respawn(pos: Vector3) -> void:
 	collision_mask = 1
 	_knockback = Vector3.ZERO
 	_attack_cd = 0.0
+	_stun = 0.0
+	_freeze = 0.0
+	_combo = 0
 	_invuln = RESPAWN_INVULN
 	_blink_timer = RESPAWN_INVULN
 	if _ko_tween:
@@ -436,7 +694,7 @@ func is_threatening(target: Brawler) -> bool:
 		return false
 	var to: Vector3 = target.global_position - global_position
 	to.y = 0.0
-	var reach := data.skill_range if _pending == Action.SKILL else data.attack_range
+	var reach := data.skill_range if _pending == Action.SKILL else (3.5 if _pending == Action.SPECIAL else data.attack_range)
 	if to.length() > reach + 0.8:
 		return false
 	return facing.angle_to(to) < deg_to_rad(maxf(data.attack_arc_deg, 40.0)) * 0.6
@@ -494,7 +752,7 @@ func _ai_update(delta: float) -> Vector3:
 		if randf() < 0.25:
 			_ai_strafe = -_ai_strafe
 		_ai_consider_dodge()
-	if _ai_target == null or not _ai_target.alive:
+	if _ai_target == null or not _ai_target.alive or _stun > 0.0:
 		return Vector3.ZERO
 
 	var to: Vector3 = _ai_target.global_position - global_position
@@ -520,6 +778,9 @@ func _ai_update(delta: float) -> Vector3:
 	elif _skill_cd <= 0.0 and dist > 2.5 and dist < data.skill_range \
 			and aligned < 0.2 and randf() < 0.8 * delta:
 		start_skill()
+	elif _special_cd <= 0.0 and dist < (6.0 if data.weapon_kind == "fan" else 3.0) \
+			and aligned < 0.4 and randf() < 0.7 * delta * GameState.ai_tuning().x:
+		start_special()
 
 	# 가장자리에 붙지 않도록 중앙 쪽으로 살짝
 	var h := ArenaController.ARENA_HALF - Vector2(1.2, 1.2)
@@ -632,6 +893,19 @@ func _process(delta: float) -> void:
 
 	_animate_body(delta)
 
+	# 맞은 순간 부들부들 떨림
+	if _freeze > 0.0 and _flash > 0.3:
+		rig.position.x = randf_range(-0.06, 0.06)
+		rig.position.z = randf_range(-0.06, 0.06)
+	else:
+		rig.position.x = 0.0
+		rig.position.z = 0.0
+	# 경직 중: 고개 숙인 채 휘청
+	if _stun > 0.0 and alive and (_react_tween == null or not _react_tween.is_running()):
+		rig.rotation.z = sin(t * 30.0) * 0.06
+	elif alive:
+		rig.rotation.z = 0.0
+
 	# 전조 / 타격 플래시
 	if _strike_flash > 0.0:
 		_strike_flash -= delta
@@ -660,7 +934,7 @@ func _animate_body(delta: float) -> void:
 	_leg_r.rotation.x = lerpf(_leg_r.rotation.x, -sw, f)
 	_arm_l.rotation.x = lerpf(_arm_l.rotation.x, -sw * 0.8, f)
 	var arm_target := sw * 0.8
-	if _pending != Action.NONE or (_swing_tween != null and _swing_tween.is_running()) or _skill_timer > 0.0:
+	if _pending != Action.NONE or (_swing_tween != null and _swing_tween.is_running()) or _skill_timer > 0.0 or _special_timer > 0.0:
 		arm_target = 1.4
 	_arm_r.rotation.x = lerpf(_arm_r.rotation.x, arm_target, minf(1.0, delta * 20.0))
 	# 장난감처럼 뻣뻣하게 깡총깡총 + 좌우로 뒤뚱
@@ -1236,15 +1510,15 @@ func _pose(twist: float, t: float, back_after: float = -1.0) -> void:
 
 func _weapon_windup(t: float) -> void:
 	_kill_swing()
-	_pose(0.5 if data.weapon_kind != "spear" else 0.25, t)
+	_pose((0.5 if data.weapon_kind != "spear" else 0.25) * _swing_dir, t)
 	_swing_tween = create_tween()
 	match data.weapon_kind:
 		"spear":
 			_swing_tween.tween_property(weapon_node, "position:z", _weapon_base_pos.z + 0.45, t)
 		"greatsword":
-			_swing_tween.tween_property(weapon_node, "rotation:y", -1.3, t)
+			_swing_tween.tween_property(weapon_node, "rotation:y", -1.3 * _swing_dir, t)
 		_:
-			_swing_tween.tween_property(weapon_node, "rotation:y", -1.0, t)
+			_swing_tween.tween_property(weapon_node, "rotation:y", -1.0 * _swing_dir, t)
 
 
 func _weapon_swing() -> void:
@@ -1252,17 +1526,17 @@ func _weapon_swing() -> void:
 	if data.weapon_kind == "spear":
 		_pose(-0.2, 0.06, 0.2)
 	else:
-		_pose(-0.6, 0.09, 0.25)
+		_pose(-0.6 * _swing_dir, 0.09, 0.25)
 	_swing_tween = create_tween()
 	match data.weapon_kind:
 		"spear":
 			_swing_tween.tween_property(weapon_node, "position:z", _weapon_base_pos.z - 1.0, 0.07)
 			_swing_tween.tween_property(weapon_node, "position:z", _weapon_base_pos.z, 0.18)
 		"greatsword":
-			_swing_tween.tween_property(weapon_node, "rotation:y", 1.4, 0.11).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+			_swing_tween.tween_property(weapon_node, "rotation:y", 1.4 * _swing_dir, 0.11).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 			_swing_tween.tween_property(weapon_node, "rotation:y", 0.0, 0.25)
 		_:
-			_swing_tween.tween_property(weapon_node, "rotation:y", 1.1, 0.07)
+			_swing_tween.tween_property(weapon_node, "rotation:y", 1.1 * _swing_dir, 0.07)
 			_swing_tween.tween_property(weapon_node, "rotation:y", 0.0, 0.14)
 
 

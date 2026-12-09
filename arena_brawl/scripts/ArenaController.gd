@@ -189,6 +189,7 @@ func _setup_input() -> void:
 	_add_action("move_down", [_key(KEY_S), _key(KEY_DOWN)])
 	_add_action("attack", [_key(KEY_J), _mouse(MOUSE_BUTTON_LEFT)])
 	_add_action("skill", [_key(KEY_K), _mouse(MOUSE_BUTTON_RIGHT)])
+	_add_action("special", [_key(KEY_L), _key(KEY_E)])
 	_add_action("dash", [_key(KEY_SPACE), _key(KEY_SHIFT)])
 	_add_action("restart", [_key(KEY_R)])
 	_add_action("pause", [_key(KEY_ESCAPE), _key(KEY_P)])
@@ -725,9 +726,19 @@ func _on_damaged(victim: Brawler, attacker: Brawler, amount: float) -> void:
 		shake(0.3)
 	elif attacker != null and attacker.is_player:
 		col = Color(1.0, 0.9, 0.3)
-	_spawn_damage_text(victim.global_position + Vector3(randf_range(-0.3, 0.3), 1.9, 0.0), "%d" % roundi(amount), col)
+	var big := victim.last_hit_big
+	var txt := "%d" % roundi(amount)
+	if big:
+		txt += "!"
+		if not victim.is_player:
+			col = Color(1.0, 0.6, 0.2)
+	_spawn_damage_text(victim.global_position + Vector3(randf_range(-0.3, 0.3), 1.9, 0.0), txt, col, 1.6 if big else 1.0)
 	var spark := Color(1.0, 0.95, 0.7) if attacker == null else attacker.data.aura_color.lerp(Color.WHITE, 0.5)
-	spawn_hit_fx(victim.global_position + Vector3(0.0, 0.9, 0.0), spark, amount >= 20.0)
+	spawn_hit_fx(victim.global_position + Vector3(0.0, 0.9, 0.0), spark, big or amount >= 20.0, 1.5 if big else 1.0)
+	# 흰 섬광 조각(베인 자국)
+	_burst(victim.global_position + Vector3(0.0, 0.9, 0.0), Color(1.0, 1.0, 1.0), 5, 0.05, 9.0, 0.0, 0.15, 180.0)
+	if big:
+		spawn_shockwave(victim.global_position, 1.6, spark)
 
 
 func _update_leader() -> void:
@@ -820,18 +831,152 @@ func spawn_dust(pos: Vector3) -> void:
 	_burst(pos + Vector3(0.0, 0.08, 0.0), Color(0.78, 0.74, 0.66), 8, 0.12, 2.2, 1.5, 0.5, 70.0)
 
 
-func _spawn_damage_text(pos: Vector3, text: String, color: Color) -> void:
+## 베기 궤적: 허리 높이에 빛나는 초승달. flip이면 반대쪽에서 휩쓴다. 360도면 회전베기 고리.
+func spawn_slash(pos: Vector3, face: Vector3, radius: float, arc_deg: float, color: Color, flip: float, big: bool) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var segs := 24
+	var half := deg_to_rad(minf(arc_deg, 360.0)) * 0.5
+	var core := color.lerp(Color.WHITE, 0.55)
+	var radii := [radius * 0.45, radius * 0.86, radius]
+	var alphas := [0.0, 1.0, 0.35]
+	for i in segs:
+		for ring in 2:
+			var quad: Array[Vector3] = []
+			var cols: Array[Color] = []
+			for corner: Vector2i in [Vector2i(0, 0), Vector2i(1, 0), Vector2i(1, 1), Vector2i(0, 0), Vector2i(1, 1), Vector2i(0, 1)]:
+				var si := i + corner.x
+				var ri := ring + corner.y
+				var k := float(si) / float(segs)
+				var a := -half + 2.0 * half * k
+				var lead := k if flip > 0.0 else 1.0 - k
+				if arc_deg >= 360.0:
+					lead = 0.6 + 0.4 * sin(k * TAU * 2.0)
+				var r: float = radii[ri]
+				quad.append(Vector3(sin(a) * r, 0.0, -cos(a) * r))
+				var c := core
+				c.a = (alphas[ri] as float) * pow(lead, 1.3)
+				cols.append(c)
+			for j in 6:
+				st.set_color(cols[j])
+				st.add_vertex(quad[j])
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.vertex_color_use_as_albedo = true
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	mi.global_position = pos + Vector3(0.0, 0.75 if big else 0.95, 0.0)
+	mi.rotation = Vector3(0.0, atan2(-face.x, -face.z), 0.12 * flip)
+	mi.scale = Vector3.ONE * 0.8
+	var life := 0.26 if big else 0.18
+	var tw := mi.create_tween().set_parallel(true)
+	tw.tween_property(mi, "scale", Vector3.ONE * (1.15 if big else 1.05), life).set_ease(Tween.EASE_OUT)
+	tw.tween_property(m, "albedo_color:a", 0.0, life).set_delay(life * 0.35)
+	tw.chain().tween_callback(mi.queue_free)
+
+
+## 찌르기 궤적: 앞으로 뻗는 가는 빛줄기.
+func spawn_thrust(pos: Vector3, face: Vector3, length: float, color: Color, big: bool) -> void:
+	var box := BoxMesh.new()
+	box.size = Vector3(0.12 if not big else 0.3, 0.12 if not big else 0.3, length)
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.albedo_color = color.lerp(Color.WHITE, 0.5)
+	var mi := MeshInstance3D.new()
+	mi.mesh = box
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	mi.global_position = pos + Vector3(0.0, 0.9, 0.0) + face * length * 0.5
+	mi.rotation.y = atan2(-face.x, -face.z)
+	var tw := mi.create_tween().set_parallel(true)
+	tw.tween_property(mi, "scale:x", 0.1, 0.14)
+	tw.tween_property(mi, "scale:y", 0.1, 0.14)
+	tw.tween_property(m, "albedo_color:a", 0.0, 0.14)
+	tw.chain().tween_callback(mi.queue_free)
+
+
+## 바닥 충격파: 퍼져 나가며 사라지는 빛 고리.
+func spawn_shockwave(pos: Vector3, radius: float, color: Color) -> void:
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(2.0, 2.0)
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.albedo_texture = PixelTex.ring_glow()
+	m.albedo_color = color.lerp(Color.WHITE, 0.3) * Color(1.6, 1.6, 1.6, 1.0)
+	var mi := MeshInstance3D.new()
+	mi.mesh = plane
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	mi.global_position = Vector3(pos.x, 0.06, pos.z)
+	mi.scale = Vector3.ONE * 0.3
+	var tw := mi.create_tween().set_parallel(true)
+	tw.tween_property(mi, "scale", Vector3(radius, 1.0, radius), 0.32).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	tw.tween_property(m, "albedo_color:a", 0.0, 0.32).set_delay(0.08)
+	tw.chain().tween_callback(mi.queue_free)
+
+
+## 특수기 이름을 머리 위에 크게 띄운다.
+func show_skill_name(b: Brawler, text: String) -> void:
+	var l := Label3D.new()
+	l.text = text + "!"
+	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	l.no_depth_test = true
+	l.font_size = 64
+	l.outline_size = 14
+	l.pixel_size = 0.007
+	l.modulate = b.team_color().lerp(Color(1.0, 0.95, 0.6), 0.5)
+	add_child(l)
+	l.global_position = b.global_position + Vector3(0.0, 2.7, 0.0)
+	l.scale = Vector3.ONE * 0.4
+	var tw := create_tween()
+	tw.tween_property(l, "scale", Vector3.ONE, 0.15).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_interval(0.5)
+	tw.tween_property(l, "modulate:a", 0.0, 0.3)
+	tw.tween_callback(l.queue_free)
+	if b.is_player:
+		shake(0.15)
+
+
+## 화면 전체가 하얗게 번쩍(마무리 일격).
+func screen_flash(alpha: float) -> void:
+	if _ui_root == null:
+		return
+	var r := ColorRect.new()
+	r.color = Color(1.0, 1.0, 0.95, alpha)
+	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_anchor(r, 0, 0, 1, 1, 0, 0, 0, 0)
+	_ui_root.add_child(r)
+	var tw := r.create_tween()
+	tw.tween_property(r, "color:a", 0.0, 0.14)
+	tw.tween_callback(r.queue_free)
+
+
+func _spawn_damage_text(pos: Vector3, text: String, color: Color, scale_k: float = 1.0) -> void:
 	var l := Label3D.new()
 	l.text = text
 	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	l.no_depth_test = true
-	l.font_size = 56
+	l.font_size = int(56 * scale_k)
 	l.outline_size = 12
 	l.pixel_size = 0.007
 	l.modulate = color
 	add_child(l)
 	l.global_position = pos
+	l.scale = Vector3.ONE * 1.8
 	var tw := create_tween().set_parallel(true)
+	tw.tween_property(l, "scale", Vector3.ONE, 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	tw.tween_property(l, "position:y", pos.y + 0.9, 0.6).set_ease(Tween.EASE_OUT)
 	tw.tween_property(l, "modulate:a", 0.0, 0.6).set_delay(0.2)
 	tw.chain().tween_callback(l.queue_free)
@@ -979,11 +1124,11 @@ func _build_hud() -> void:
 	root.add_child(_big_label)
 
 	_cd_label = _label(18, HORIZONTAL_ALIGNMENT_RIGHT)
-	_anchor(_cd_label, 1, 1, 1, 1, -520, -64, -16, -38)
+	_anchor(_cd_label, 1, 1, 1, 1, -760, -64, -16, -38)
 	root.add_child(_cd_label)
 
 	var hint := _label(16, HORIZONTAL_ALIGNMENT_CENTER)
-	hint.text = "WASD/방향키 이동 · J/좌클릭 공격 · K/우클릭 돌진 베기 · Space/Shift 회피 · ESC 일시정지"
+	hint.text = "WASD 이동 · J/좌클릭 공격(연타 3단 콤보) · K/우클릭 돌진 베기 · L/E 특수기 · Space 회피 · ESC 일시정지"
 	hint.modulate = Color(1.0, 1.0, 1.0, 0.8)
 	_anchor(hint, 0, 1, 1, 1, 0, -32, 0, -8)
 	root.add_child(hint)
@@ -1089,7 +1234,8 @@ func _update_hud() -> void:
 		var atk := "준비" if player.attack_ready_ratio() >= 1.0 else "…"
 		var sk := "준비" if player.skill_cd_left() <= 0.0 else "%.1fs" % player.skill_cd_left()
 		var da := "준비" if player.dash_cd_left() <= 0.0 else "%.1fs" % player.dash_cd_left()
-		_cd_label.text = "공격 %s   ·   돌진 베기 %s   ·   회피 %s" % [atk, sk, da]
+		var sp := "준비" if player.special_cd_left() <= 0.0 else "%.1fs" % player.special_cd_left()
+		_cd_label.text = "공격 %s  ·  돌진 베기 %s  ·  %s %s  ·  회피 %s" % [atk, sk, player.special_name(), sp, da]
 
 
 # ---------------------------------------------------------------------------

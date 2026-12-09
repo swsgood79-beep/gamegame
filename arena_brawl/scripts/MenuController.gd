@@ -6,6 +6,10 @@ var _preview: Brawler
 var _ui: Control
 var _title_screen: Control
 var _setup_screen: Control
+var _class_screen: Control
+var _class_cards: Array[Button] = []
+var _class_desc: Label
+var _class_bars: Array[ProgressBar] = []
 var _settings_box: Control
 var _swatches: Dictionary = {}   # 외형 키 → [[버튼, 색], ...]
 var _value_labels: Array = []    # [라벨, 값 읽는 Callable]
@@ -159,6 +163,7 @@ func _build_ui() -> void:
 	_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(_ui)
 	_build_title()
+	_build_class()
 	_build_setup()
 
 
@@ -182,7 +187,7 @@ func _build_title() -> void:
 	var gap := Control.new()
 	gap.custom_minimum_size = Vector2(0, 20)
 	_title_screen.add_child(gap)
-	_title_screen.add_child(ArenaController.make_button("경기 준비", _show_setup, 24))
+	_title_screen.add_child(ArenaController.make_button("경기 준비", _show_class, 24))
 	_title_screen.add_child(ArenaController.make_button("설정", _toggle_settings, 24))
 	_title_screen.add_child(ArenaController.make_button("종료", _quit, 24))
 	for c: Node in _title_screen.get_children():
@@ -268,9 +273,9 @@ func _build_setup() -> void:
 	name_row.add_child(name_edit)
 	list.add_child(name_row)
 
-	# 무기 · 난이도
-	list.add_child(_section("무기"))
-	list.add_child(_cycler("무기", GameState.WEAPONS, GameState.WEAPON_NAMES,
+	# 직업 · 난이도
+	list.add_child(_section("직업"))
+	list.add_child(_cycler("직업", GameState.WEAPONS, GameState.CLASS_NAMES,
 		_get_weapon, _set_weapon, true))
 	_weapon_desc = _label("", 15)
 	_weapon_desc.modulate = Color(0.85, 0.85, 0.85)
@@ -297,7 +302,7 @@ func _build_setup() -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
 	outer.add_child(row)
-	var back := ArenaController.make_button("뒤로", _show_title, 20)
+	var back := ArenaController.make_button("뒤로", _show_class, 20)
 	back.custom_minimum_size = Vector2(110, 50)
 	row.add_child(back)
 	var rnd := ArenaController.make_button("무작위", _randomize_look, 20)
@@ -407,12 +412,14 @@ func _show_title() -> void:
 	GameState.save()
 	_title_screen.visible = true
 	_setup_screen.visible = false
+	_class_screen.visible = false
 	_record_label.text = "전적 %d전 %d승 · 최고 %d점" % [GameState.matches, GameState.wins, GameState.best_score]
 
 
 func _show_setup() -> void:
 	_title_screen.visible = false
 	_settings_box.visible = false
+	_class_screen.visible = false
 	_setup_screen.visible = true
 	_refresh_preview()
 
@@ -437,7 +444,147 @@ func _set_weapon(v: Variant) -> void:
 
 
 func _weapon_text() -> String:
-	return GameState.WEAPON_DESC[maxi(GameState.WEAPONS.find(GameState.weapon), 0)]
+	var i := maxi(GameState.WEAPONS.find(GameState.weapon), 0)
+	return "%s · %s · %s" % [GameState.WEAPON_NAMES[i], GameState.CLASS_ROLES[i], GameState.WEAPON_DESC[i]]
+
+
+# ---------------------------------------------------------------------------
+# 직업 선택
+# ---------------------------------------------------------------------------
+
+func _build_class() -> void:
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", ArenaController.panel_style(0.82))
+	panel.set_anchors_preset(Control.PRESET_LEFT_WIDE)
+	panel.offset_left = 24
+	panel.offset_top = 24
+	panel.offset_right = 700
+	panel.offset_bottom = -24
+	_ui.add_child(panel)
+	_class_screen = panel
+
+	var outer := VBoxContainer.new()
+	outer.add_theme_constant_override("separation", 12)
+	panel.add_child(outer)
+	var head := _label("직업 선택", 32)
+	head.modulate = Color(1.0, 0.85, 0.45)
+	outer.add_child(head)
+
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 12)
+	outer.add_child(grid)
+	for i in GameState.WEAPONS.size():
+		var card := Button.new()
+		card.custom_minimum_size = Vector2(312, 112)
+		card.focus_mode = Control.FOCUS_NONE
+		card.pressed.connect(_pick_class.bind(i))
+		var vb := VBoxContainer.new()
+		vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		vb.set_anchors_preset(Control.PRESET_FULL_RECT)
+		vb.offset_left = 14
+		vb.offset_top = 8
+		vb.add_theme_constant_override("separation", 2)
+		card.add_child(vb)
+		var nm := _label(GameState.CLASS_NAMES[i], 28)
+		nm.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		vb.add_child(nm)
+		var sub := _label("%s · %s" % [GameState.WEAPON_NAMES[i], GameState.CLASS_ROLES[i]], 16)
+		sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		sub.modulate = Color(0.85, 0.85, 0.85)
+		vb.add_child(sub)
+		var sp := _label("특수기 · %s" % Brawler.SPECIALS[GameState.WEAPONS[i]][0], 16)
+		sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		sp.modulate = Color(1.0, 0.8, 0.45)
+		vb.add_child(sp)
+		grid.add_child(card)
+		_class_cards.append(card)
+
+	_class_desc = _label("", 17)
+	_class_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_class_desc.custom_minimum_size = Vector2(0, 80)
+	outer.add_child(_class_desc)
+
+	# 능력치 막대
+	for stat: String in ["체력", "공격력", "속도", "사거리"]:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		var l := _label(stat, 17)
+		l.custom_minimum_size = Vector2(80, 0)
+		row.add_child(l)
+		var bar := ProgressBar.new()
+		bar.show_percentage = false
+		bar.custom_minimum_size = Vector2(320, 18)
+		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		var fill := StyleBoxFlat.new()
+		fill.bg_color = Color(0.95, 0.7, 0.3)
+		fill.set_corner_radius_all(4)
+		var bg := StyleBoxFlat.new()
+		bg.bg_color = Color(0.2, 0.17, 0.17)
+		bg.set_corner_radius_all(4)
+		bar.add_theme_stylebox_override("fill", fill)
+		bar.add_theme_stylebox_override("background", bg)
+		row.add_child(bar)
+		outer.add_child(row)
+		_class_bars.append(bar)
+
+	var keys := _label("J 공격(연타 3단 콤보) · K 돌진 베기 · L/E 특수기 · Space 회피", 15)
+	keys.modulate = Color(0.75, 0.75, 0.75)
+	outer.add_child(keys)
+
+	var spacer := Control.new()
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	outer.add_child(spacer)
+	var row2 := HBoxContainer.new()
+	row2.add_theme_constant_override("separation", 10)
+	outer.add_child(row2)
+	var back := ArenaController.make_button("뒤로", _show_title, 20)
+	back.custom_minimum_size = Vector2(120, 50)
+	row2.add_child(back)
+	var next := ArenaController.make_button("다음 · 꾸미기", _show_setup, 22)
+	next.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row2.add_child(next)
+	var go := ArenaController.make_button("바로 시작!", _start_match, 22)
+	go.custom_minimum_size = Vector2(170, 50)
+	row2.add_child(go)
+
+
+func _show_class() -> void:
+	_title_screen.visible = false
+	_settings_box.visible = false
+	_setup_screen.visible = false
+	_class_screen.visible = true
+	_update_class_cards()
+	_refresh_preview()
+
+
+func _pick_class(i: int) -> void:
+	GameState.weapon = GameState.WEAPONS[i]
+	_update_class_cards()
+	_refresh_preview(true)
+	Sfx.play("charge", null, -8.0)
+
+
+func _update_class_cards() -> void:
+	var sel := maxi(GameState.WEAPONS.find(GameState.weapon), 0)
+	for i in _class_cards.size():
+		var on := i == sel
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.45, 0.16, 0.12, 0.95) if on else Color(0.16, 0.13, 0.14, 0.9)
+		sb.border_color = Color(1.0, 0.85, 0.4) if on else Color(0.45, 0.38, 0.3)
+		sb.set_border_width_all(4 if on else 2)
+		sb.set_corner_radius_all(10)
+		var hv := sb.duplicate() as StyleBoxFlat
+		hv.bg_color = sb.bg_color.lightened(0.12)
+		for st: String in ["normal", "focus", "pressed"]:
+			_class_cards[i].add_theme_stylebox_override(st, sb)
+		_class_cards[i].add_theme_stylebox_override("hover", hv)
+	_class_desc.text = GameState.CLASS_DESC[sel]
+	var d := FighterData.make_preset(GameState.weapon, "", Color.WHITE, Color.WHITE, Color.WHITE)
+	var vals := [d.max_hp / 130.0, d.base_damage / 24.0, d.move_speed / 6.0, d.attack_range / 3.3]
+	for i in _class_bars.size():
+		_class_bars[i].value = clampf(vals[i] as float, 0.05, 1.0) * 100.0
 
 
 func _get_difficulty() -> Variant:
