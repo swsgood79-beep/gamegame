@@ -736,7 +736,7 @@ func _special_update(delta: float, move_dir: Vector3) -> Vector3:
 
 
 ## 반경 안 모든 적 타격. pull_in = 넉백을 바깥이 아니라 안쪽(음수 kb)으로 받을 때.
-func _hit_circle(radius: float, dmg: float, kb: float, stun: float, launch: bool, _pull_in: bool) -> void:
+func _hit_circle(radius: float, amount: float, kb: float, stun: float, launch: bool, _pull_in: bool) -> void:
 	var hits := 0
 	for other: Brawler in arena.fighters:
 		if other == self or not other.alive or other.team == team:
@@ -748,14 +748,14 @@ func _hit_circle(radius: float, dmg: float, kb: float, stun: float, launch: bool
 		var dir: Vector3 = to.normalized() if to.length() > 0.05 else facing
 		if kb < 0.0:
 			dir = -dir
-		if other.apply_hit(self, dmg, dir, absf(kb), stun, launch):
+		if other.apply_hit(self, amount, dir, absf(kb), stun, launch):
 			hits += 1
 	if hits > 0:
 		_on_strike_landed(launch)
 
 
 ## 앞으로 뻗은 직선(길이 length, 폭 width) 안의 적 타격.
-func _hit_line(length: float, width: float, dmg: float, kb: float, stun: float, launch: bool) -> void:
+func _hit_line(length: float, width: float, amount: float, kb: float, stun: float, launch: bool) -> void:
 	var hits := 0
 	for other: Brawler in arena.fighters:
 		if other == self or not other.alive or other.team == team:
@@ -767,7 +767,7 @@ func _hit_line(length: float, width: float, dmg: float, kb: float, stun: float, 
 			continue
 		if (to - facing * along).length() > width * 0.5 + BODY_RADIUS:
 			continue
-		if other.apply_hit(self, dmg, facing, kb, stun, launch):
+		if other.apply_hit(self, amount, facing, kb, stun, launch):
 			hits += 1
 	if hits > 0:
 		_on_strike_landed(launch)
@@ -1026,10 +1026,10 @@ func _ai_update(delta: float) -> Vector3:
 		_ai_target = _ai_pick_target()
 		if randf() < 0.25:
 			_ai_strafe = -_ai_strafe
-	_ai_consider_dodge()
 		if arena.capture_enabled():
 			_ai_goal = arena.ai_goal_for(self)
 			_ai_has_goal = true
+	_ai_consider_dodge()
 	if _stun > 0.0:
 		return Vector3.ZERO
 	# 점령전: 가까운 적이 없으면 맡은 깃발로 간다
