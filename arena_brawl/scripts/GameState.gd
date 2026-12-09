@@ -70,9 +70,9 @@ static func player_data() -> FighterData:
 	return d
 
 
-static func record_match(rank: int, score: int) -> void:
+static func record_match(won: bool, score: int) -> void:
 	matches += 1
-	if rank == 1:
+	if won:
 		wins += 1
 	best_score = maxi(best_score, score)
 	save()

@@ -33,6 +33,8 @@ enum Action { NONE, ATTACK, SKILL }
 @export var is_player := false
 
 var arena: ArenaController
+## 0 = 청팀(플레이어 팀), 1 = 홍팀. 같은 팀끼리는 맞지 않는다.
+var team := 0
 
 # 전투 상태
 var hp := 100.0
@@ -143,7 +145,7 @@ func _physics_process(delta: float) -> void:
 		if arena.match_running:
 			_respawn_timer -= delta
 			if _respawn_timer <= 0.0:
-				respawn(arena.respawn_position())
+				respawn(arena.respawn_position(team))
 		return
 
 	if not arena.match_running:
@@ -282,7 +284,7 @@ func _perform_strike() -> void:
 	var half := deg_to_rad(data.attack_arc_deg) * 0.5
 	var hit_any := false
 	for other: Brawler in arena.fighters:
-		if other == self or not other.alive:
+		if other == self or not other.alive or other.team == team:
 			continue
 		var to: Vector3 = other.global_position - global_position
 		to.y = 0.0
@@ -303,7 +305,7 @@ func _perform_strike() -> void:
 ## 돌진 베기: 돌진 경로에 닿은 적을 한 번씩 타격.
 func _skill_sweep() -> void:
 	for other: Brawler in arena.fighters:
-		if other == self or not other.alive or _skill_hit.has(other):
+		if other == self or not other.alive or other.team == team or _skill_hit.has(other):
 			continue
 		var to: Vector3 = other.global_position - global_position
 		to.y = 0.0
@@ -446,7 +448,7 @@ func _aim_assist(max_dist: float) -> void:
 	var best: Brawler = null
 	var best_d := max_dist
 	for other: Brawler in arena.fighters:
-		if other == self or not other.alive:
+		if other == self or not other.alive or other.team == team:
 			continue
 		var to: Vector3 = other.global_position - global_position
 		to.y = 0.0
@@ -528,11 +530,25 @@ func _ai_update(delta: float) -> Vector3:
 	return move.normalized() if move.length() > 1.0 else move
 
 
+## "돌격!" 신호: 흙먼지를 차고 출발. AI는 반응 시간을 조금씩 엇갈리게 해 우르르 달려 나간다.
+func start_charge() -> void:
+	if arena:
+		arena.spawn_dust(global_position)
+	if not is_player:
+		_ai_target = _ai_pick_target()
+		_ai_think = randf_range(0.05, 0.3)
+
+
+## 팀 색: 발밑 링·이름표에 쓴다(무기 빛은 개인 오라 색 유지).
+func team_color() -> Color:
+	return ArenaController.TEAM_COLORS[team]
+
+
 func _ai_pick_target() -> Brawler:
 	var best: Brawler = null
 	var best_score := INF
 	for other: Brawler in arena.fighters:
-		if other == self or not other.alive:
+		if other == self or not other.alive or other.team == team:
 			continue
 		var s := global_position.distance_to(other.global_position)
 		if other.is_leader:
@@ -551,7 +567,7 @@ func _ai_consider_dodge() -> void:
 	if _dash_cd > 0.0 or _pending != Action.NONE:
 		return
 	for other: Brawler in arena.fighters:
-		if other == self or not other.is_threatening(self):
+		if other == self or other.team == team or not other.is_threatening(self):
 			continue
 		if randf() < GameState.ai_tuning().y:
 			var away: Vector3 = global_position - other.global_position
@@ -590,7 +606,7 @@ func _process(delta: float) -> void:
 	var energy := 0.7 + 0.35 * s + (1.3 if _night else 0.0) + _aura_boost * 2.5
 	if is_player:
 		energy += 0.4
-	var ac := data.aura_color
+	var ac := team_color()
 	_aura_mat.albedo_color = Color(ac.r * energy, ac.g * energy, ac.b * energy, 1.0)
 	var base_scale := 1.2 if is_player else 1.0
 	var k := base_scale + 0.1 * s + 0.4 * _aura_boost + 0.04 * sin(t * 5.0)
@@ -801,7 +817,7 @@ func _build_visuals() -> void:
 	_aura_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_aura_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	_aura_mat.albedo_texture = PixelTex.ring_glow()
-	_aura_mat.albedo_color = data.aura_color
+	_aura_mat.albedo_color = team_color()
 	aura_ring = MeshInstance3D.new()
 	aura_ring.name = "AuraRing"
 	aura_ring.mesh = disc
@@ -824,7 +840,7 @@ func _build_visuals() -> void:
 	hp_bg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var fill_quad := QuadMesh.new()
 	fill_quad.size = Vector2(0.92, 0.08)
-	var fill_mat := _unshaded(Color(0.35, 0.95, 0.4) if is_player else Color(0.95, 0.35, 0.25))
+	var fill_mat := _unshaded(Color(0.35, 0.95, 0.4) if is_player else (Color(0.4, 0.75, 1.0) if team == 0 else Color(0.95, 0.35, 0.25)))
 	fill_mat.no_depth_test = true
 	fill_mat.render_priority = 2
 	_hp_fill = _mesh(hp_bar, fill_quad, fill_mat, Vector3(0.0, 0.0, 0.002))
@@ -838,7 +854,7 @@ func _build_visuals() -> void:
 	name_label.font_size = 36
 	name_label.outline_size = 10
 	name_label.pixel_size = 0.006
-	name_label.modulate = data.aura_color.lerp(Color.WHITE, 0.5)
+	name_label.modulate = team_color().lerp(Color.WHITE, 0.45)
 	name_label.position.y = 2.25
 	_add_visual(name_label)
 

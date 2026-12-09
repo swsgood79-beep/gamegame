@@ -175,7 +175,7 @@ func _build_title() -> void:
 	var title := _label("성문 광장 난투", 64)
 	title.modulate = Color(1.0, 0.85, 0.45)
 	_title_screen.add_child(title)
-	_title_screen.add_child(_label("12명이 뒤엉키는 99초 KO 난투", 22))
+	_title_screen.add_child(_label("청팀 6 vs 홍팀 6 · 99초 KO 팀 난투", 22))
 	_record_label = _label("", 18)
 	_record_label.modulate = Color(0.8, 0.8, 0.8)
 	_title_screen.add_child(_record_label)

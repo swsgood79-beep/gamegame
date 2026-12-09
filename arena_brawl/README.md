@@ -29,10 +29,11 @@ Godot 4.3 이상 → `Import` → 이 폴더의 `project.godot` → F5. 제목 �
 - `scripts/Brawler.gd` — CharacterBody3D. 플레이어 입력/AI, 전조(`TelegraphZone`) → `_perform_strike()`(거리 + 각도 판정) → `apply_hit()`(피해·넉백·피격 플래시) → KO → 2초 뒤 `respawn()`(1.6초 무적, 깜빡임).
   노드: `CollisionShape3D`, `Rig`(BodyMesh/HeadMesh/CrestMesh/WeaponNode/TelegraphZone), `AuraRing`, `HPBar`, `NameLabel`, `LeaderMarker`. 모두 `_build_visuals()`가 코드로 만들고, `apply_data()`로 다시 만들 수 있다.
 - `scripts/PixelTex.gd` — 돌 타일·벽돌·나무·기와·흙·잔디·창살·오라 링 텍스처를 Image로 생성(nearest 필터, 월드 트라이플래너).
-- `scripts/ArenaController.gd` — 맵(사각 광장 `ARENA_HALF`, 벽돌 성벽·여장, 성문 + 문루, 목조 건물, 가로등 10개·석등 4기·홍등 2개, 소품), 조명/카메라, 12인 스폰, 99초 타이머, 25초 이하 밤 전환 Tween(안개·반딧불 포함), 점수·왕관·HUD, 히트스톱(`Engine.time_scale`), 카메라 흔들림, 데미지 숫자.
+- `scripts/ArenaController.gd` — 맵(사각 광장 `ARENA_HALF`, 벽돌 성벽·여장, 성문 + 문루, 목조 건물, 가로등 10개·석등 4기·홍등 2개, 소품), 조명/카메라, 6 대 6 팀 스폰(양 끝 진형 `FORMATION`, 출발선), 5초 카운트다운 후 "돌격!", 99초 타이머, 25초 이하 밤 전환 Tween(안개·반딧불 포함), 점수·왕관·HUD, 히트스톱(`Engine.time_scale`), 카메라 흔들림, 데미지 숫자.
 
 ## 규칙 (현재 수치)
-- KO +100, 연속 처치 시 직전 연속 수 × 25 추가(2연속 125, 3연속 150 …), 1위(왕관) KO 시 +50.
+- 팀전: 청팀(플레이어 팀) 6명은 서쪽 끝, 홍팀 6명은 동쪽 끝에서 대기 → 5 4 3 2 1 → "돌격!"으로 모두 가운데 광장으로 달려든다. 같은 팀은 서로 맞지 않고(`Brawler.team`), 발밑 링·이름표·체력바가 팀 색. 리스폰은 자기 진영 쪽. 팀원 점수 합이 높은 팀 승리(같으면 KO 합).
+- KO +100, 연속 처치 시 직전 연속 수 × 25 추가(2연속 125, 3연속 150 …), 1위(왕관, 개인 MVP) KO 시 +50.
 - 처치하면 최대 체력 25% 회복 + 오라 펄스. 연속 처치 수만큼 오라가 커지고 밝아짐.
 - 남은 시간 25초 → 하늘·태양 어두워지고 석등이 순서대로 점등, 오라·무기 발광 강화.
 - 무기 프리셋: 대검(넓은 140° 부채꼴, 느림, 큰 넉백) / 창(사거리 3.3, 34° 직선) / 쌍검(짧고 빠름, 회피 쿨 0.7초) / 부채(170° 반원, 약하지만 크게 밀어냄).

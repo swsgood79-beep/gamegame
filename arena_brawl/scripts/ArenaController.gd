@@ -9,6 +9,12 @@ const NIGHT_AT := 25.0
 const KO_POINTS := 100
 const STREAK_BONUS := 25
 const LEADER_BONUS := 50
+const TEAM_SIZE := 6
+const TEAM_NAMES := ["청팀", "홍팀"]
+const TEAM_COLORS := [Color(0.3, 0.6, 1.0), Color(1.0, 0.3, 0.25)]
+## 진형: 양 끝(x = ∓)에서 앞줄 3명·뒷줄 3명. 0번(플레이어)은 앞줄 가운데.
+const FORMATION := [Vector2(5.6, 0.0), Vector2(5.6, -3.4), Vector2(5.6, 3.4), Vector2(7.4, -1.7), Vector2(7.4, 1.7), Vector2(7.4, -4.6)]
+const COUNTDOWN_FROM := 5
 
 const DAY_SKY := Color(0.62, 0.8, 0.95)
 const DAY_AMBIENT := Color(0.85, 0.88, 0.95)
@@ -43,12 +49,15 @@ var _mat_dark_wood: StandardMaterial3D
 var _mat_roof: StandardMaterial3D
 var _mat_red: StandardMaterial3D
 var _cam_focus := Vector3.ZERO
+## 1 = 경기 전 양 진영이 다 보이는 넓은 시점, 0 = 플레이어 추적 시점.
+var _cam_wide := 1.0
 var _shake := 0.0
 var _hitstop_active := false
 var _match_over := false
 
 # HUD
 var _timer_label: Label
+var _team_labels: Array[Label] = []
 var _phase_label: Label
 var _rank_label: RichTextLabel
 var _banner_label: Label
@@ -107,8 +116,15 @@ func _update_camera(delta: float) -> void:
 		target.x = clampf(target.x, -ARENA_HALF.x + 3.0, ARENA_HALF.x - 3.0)
 		target.z = clampf(target.z, -ARENA_HALF.y + 2.0, ARENA_HALF.y - 1.0)
 		target.y = 0.0
-		_cam_focus = _cam_focus.lerp(target, 1.0 - exp(-delta * 5.0))
-	camera.look_at_from_position(_cam_focus + CAM_OFFSET, _cam_focus + CAM_LOOK)
+		var pre := not match_running and not _match_over
+		if pre:
+			target = Vector3.ZERO
+		_cam_wide = move_toward(_cam_wide, 1.0 if pre else 0.0, delta * 1.2)
+		_cam_focus = _cam_focus.lerp(target, 1.0 - exp(-delta * (5.0 if not pre else 3.0)))
+	var w := smoothstep(0.0, 1.0, _cam_wide)
+	var off := CAM_OFFSET.lerp(Vector3(0.0, 13.5, 15.5), w)
+	var look := CAM_LOOK.lerp(Vector3(0.0, 0.0, 0.6), w)
+	camera.look_at_from_position(_cam_focus + off, _cam_focus + look)
 	if _shake > 0.0:
 		_shake = move_toward(_shake, 0.0, delta * 2.5)
 		camera.position += Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * _shake * 0.3
@@ -242,7 +258,7 @@ func _build_camera() -> void:
 	camera.name = "Camera3D"
 	camera.fov = CAM_FOV
 	add_child(camera)
-	camera.look_at_from_position(_cam_focus + CAM_OFFSET, _cam_focus + CAM_LOOK)
+	camera.look_at_from_position(Vector3(0.0, 13.5, 15.5), Vector3(0.0, 0.0, 0.6))
 	camera.current = true
 
 
@@ -372,6 +388,13 @@ func _build_arena() -> void:
 			_build_stone_lantern(map, Vector3(sx * (ARENA_HALF.x + 0.15), 0.0, sz * (ARENA_HALF.y + 0.15)))
 
 	# 소품: 수련용 허수아비, 통, 상자, 이정표, 울타리, 우물 도르래 대신 평상
+	# 양 진영 출발선(팀 색 띠)
+	for t in 2:
+		var line_m := StandardMaterial3D.new()
+		line_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		line_m.albedo_color = (TEAM_COLORS[t] as Color).lerp(Color.WHITE, 0.15)
+		var lx := (-1.0 if t == 0 else 1.0) * 4.7
+		_box(Vector3(0.14, 0.02, ARENA_HALF.y * 2.0 - 1.0), Vector3(lx, 0.005, 0.0), line_m, map)
 	_build_dummy(map, Vector3(-11.6, -0.35, -2.6))
 	_build_dummy(map, Vector3(-12.4, -0.35, 1.2))
 	_build_dummy(map, Vector3(-13.6, -0.35, -0.6))
@@ -582,14 +605,13 @@ func _spawn_fighters() -> void:
 		else:
 			b.data = FighterData.make_preset(r[1], r[0], r[2], r[3], r[4], r[5], r[6])
 		b.is_player = i == 0
+		b.team = 0 if i < TEAM_SIZE else 1
 		b.arena = self
 		b.process_mode = Node.PROCESS_MODE_PAUSABLE
 		add_child(b)
-		# 타원으로 둘러서고, 플레이어는 카메라 쪽(남쪽)에서 시작
-		var a := TAU * float(i) / float(roster.size())
-		var pos := Vector3(sin(a) * ARENA_HALF.x * 0.7, 0.0, cos(a) * ARENA_HALF.y * 0.7)
-		b.global_position = pos
-		b.facing = (-pos).normalized()
+		# 청팀은 서쪽 끝, 홍팀은 동쪽 끝에 진형으로 서서 광장 가운데를 바라본다
+		b.global_position = formation_position(b.team, i % TEAM_SIZE)
+		b.facing = Vector3(1.0 if b.team == 0 else -1.0, 0.0, 0.0)
 		b.knocked_out.connect(_on_knocked_out)
 		b.damaged.connect(_on_damaged)
 		fighters.append(b)
@@ -597,17 +619,40 @@ func _spawn_fighters() -> void:
 			player = b
 
 
-## 살아 있는 캐릭터들과 가장 멀리 떨어진 후보 지점.
-func respawn_position() -> Vector3:
+func formation_position(team: int, slot: int) -> Vector3:
+	var f: Vector2 = FORMATION[slot % FORMATION.size()]
+	var side := -1.0 if team == 0 else 1.0
+	return Vector3(f.x * side, 0.0, f.y)
+
+
+func team_score(team: int) -> int:
+	var total := 0
+	for b: Brawler in fighters:
+		if b.team == team:
+			total += b.score
+	return total
+
+
+func team_kos(team: int) -> int:
+	var total := 0
+	for b: Brawler in fighters:
+		if b.team == team:
+			total += b.ko_count
+	return total
+
+
+## 자기 팀 진영(광장 절반)에서 적과 가장 멀리 떨어진 후보 지점.
+func respawn_position(team: int = 0) -> Vector3:
 	var best := Vector3.ZERO
 	var best_d := -1.0
 	var hx := ARENA_HALF.x - 1.2
 	var hz := ARENA_HALF.y - 1.2
+	var side := -1.0 if team == 0 else 1.0
 	for i in 20:
-		var cand := Vector3(randf_range(-hx, hx), 0.0, randf_range(-hz, hz))
+		var cand := Vector3(side * randf_range(hx * 0.45, hx), 0.0, randf_range(-hz, hz))
 		var nearest := INF
 		for b: Brawler in fighters:
-			if b.alive:
+			if b.alive and b.team != team:
 				nearest = minf(nearest, cand.distance_to(b.global_position))
 		if nearest > best_d:
 			best_d = nearest
@@ -632,7 +677,7 @@ func _on_knocked_out(victim: Brawler, attacker: Brawler) -> void:
 			msg += "   %d연속 처치!" % attacker.streak
 		if reversal:
 			msg += "   왕관 탈환!"
-		color = attacker.data.aura_color.lerp(Color.WHITE, 0.35)
+		color = attacker.team_color().lerp(Color.WHITE, 0.35)
 	victim.streak = 0
 	spawn_hit_fx(victim.global_position + Vector3(0.0, 0.7, 0.0), victim.data.aura_color.lerp(Color.WHITE, 0.3), true, 2.0)
 	_update_leader()
@@ -765,19 +810,33 @@ func _spawn_damage_text(pos: Vector3, text: String, color: Color) -> void:
 # 매치 흐름
 # ---------------------------------------------------------------------------
 
+## 양 끝 진형에서 5 4 3 2 1 → "돌격!" 신호와 함께 모두 광장 가운데로 달려든다.
 func _start_countdown() -> void:
 	Sfx.music("")
-	for n: int in [3, 2, 1]:
+	_show_banner("청팀  VS  홍팀 · 신호가 울리면 광장 가운데로!", Color(1.0, 0.92, 0.7))
+	for n in range(COUNTDOWN_FROM, 0, -1):
 		_big_label.text = str(n)
-		Sfx.play("beep", null, -4.0, 0.0)
-		await get_tree().create_timer(0.7).timeout
-	_big_label.text = "싸워라!"
+		_big_label.modulate = Color(1.0, 0.4, 0.3) if n <= 3 else Color.WHITE
+		_big_label.pivot_offset = _big_label.size * 0.5
+		_big_label.scale = Vector2(1.6, 1.6)
+		var tw := create_tween()
+		tw.tween_property(_big_label, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		Sfx.play("beep", null, -4.0 if n > 1 else -1.0, 0.0)
+		for b: Brawler in fighters:
+			b.facing = Vector3(1.0 if b.team == 0 else -1.0, 0.0, 0.0)
+		await get_tree().create_timer(0.8).timeout
+	_big_label.modulate = Color(1.0, 0.85, 0.35)
+	_big_label.text = "돌격!"
 	Sfx.play("go", null, 0.0, 0.0)
 	Sfx.music("day")
+	shake(0.35)
 	match_running = true
-	await get_tree().create_timer(0.8).timeout
+	for b: Brawler in fighters:
+		b.start_charge()
+	await get_tree().create_timer(0.9).timeout
 	if match_running:
 		_big_label.text = ""
+		_big_label.modulate = Color.WHITE
 
 
 func _end_match() -> void:
@@ -785,15 +844,18 @@ func _end_match() -> void:
 	_match_over = true
 	Engine.time_scale = 1.0
 	var ranked := sorted_fighters()
-	var winner: Brawler = ranked[0]
-	var tie := ranked.size() > 1 and ranked[1].score == winner.score and ranked[1].ko_count == winner.ko_count
-	var my_rank := ranked.find(player) + 1
+	var s0 := team_score(0)
+	var s1 := team_score(1)
+	if s0 == s1:
+		s0 = team_kos(0)
+		s1 = team_kos(1)
+	var winner_team := -1 if s0 == s1 else (0 if s0 > s1 else 1)
 	var prev_best := GameState.best_score
-	GameState.record_match(my_rank, player.score)
+	GameState.record_match(winner_team == player.team, player.score)
 	Sfx.music("menu")
 	Sfx.play("go", null, -2.0, 0.0)
 	_big_label.text = ""
-	_show_results(ranked, tie, my_rank, player.score > prev_best and player.score > 0)
+	_show_results(ranked, winner_team, player.score > prev_best and player.score > 0)
 
 
 # ---------------------------------------------------------------------------
@@ -838,6 +900,17 @@ func _build_hud() -> void:
 	_phase_label = _label(18, HORIZONTAL_ALIGNMENT_CENTER)
 	_anchor(_phase_label, 0.5, 0, 0.5, 0, -150, 62, 150, 88)
 	root.add_child(_phase_label)
+
+	# 팀 점수: 타이머 양옆
+	for t in 2:
+		var tl := _label(30, HORIZONTAL_ALIGNMENT_RIGHT if t == 0 else HORIZONTAL_ALIGNMENT_LEFT)
+		if t == 0:
+			_anchor(tl, 0.5, 0, 0.5, 0, -400, 14, -80, 58)
+		else:
+			_anchor(tl, 0.5, 0, 0.5, 0, 80, 14, 400, 58)
+		tl.modulate = (TEAM_COLORS[t] as Color).lerp(Color.WHITE, 0.25)
+		root.add_child(tl)
+		_team_labels.append(tl)
 
 	var panel := Panel.new()
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -893,12 +966,17 @@ func _update_hud() -> void:
 	_timer_label.text = "%d" % secs
 	var warn := match_running and time_left <= 10.0
 	_timer_label.modulate = Color(1.0, 0.35, 0.3) if warn else Color.WHITE
-	_phase_label.text = "밤 · 등불 난전" if is_night else "낮 · 해 질 녘까지 %d초" % maxi(0, ceili(time_left - NIGHT_AT))
+	if not match_running and not _match_over:
+		_phase_label.text = "양 진영 준비"
+	else:
+		_phase_label.text = "밤 · 등불 난전" if is_night else "낮 · 해 질 녘까지 %d초" % maxi(0, ceili(time_left - NIGHT_AT))
+	_team_labels[0].text = "청팀 %d" % team_score(0)
+	_team_labels[1].text = "%d 홍팀" % team_score(1)
 
 	var lines := PackedStringArray()
 	var rank := 1
 	for b: Brawler in sorted_fighters():
-		var hex := b.data.aura_color.lerp(Color.WHITE, 0.3).to_html(false)
+		var hex := b.team_color().lerp(Color.WHITE, 0.35).to_html(false)
 		var crown := "♛ " if b.is_leader else ""
 		var state := "KO" if not b.alive else "HP %d" % ceili(b.hp)
 		var nm := b.data.display_name
@@ -986,7 +1064,7 @@ func _set_paused(on: bool) -> void:
 		_pause_panel.visible = on
 
 
-func _show_results(ranked: Array[Brawler], tie: bool, my_rank: int, new_best: bool) -> void:
+func _show_results(ranked: Array[Brawler], winner_team: int, new_best: bool) -> void:
 	var panel := _centered_panel(Vector2(560, 0))
 	_result_panel = panel.get_parent().get_parent()
 	var box := VBoxContainer.new()
@@ -994,14 +1072,18 @@ func _show_results(ranked: Array[Brawler], tie: bool, my_rank: int, new_best: bo
 	panel.add_child(box)
 
 	var title := _label(40, HORIZONTAL_ALIGNMENT_CENTER)
-	if tie:
+	if winner_team < 0:
 		title.text = "무승부!"
-	elif my_rank == 1:
-		title.text = "승리! 광장의 주인"
+	elif winner_team == player.team:
+		title.text = "%s 승리! 광장을 지켰다" % TEAM_NAMES[winner_team]
 		title.modulate = Color(1.0, 0.85, 0.35)
 	else:
-		title.text = "경기 종료 · %d위" % my_rank
+		title.text = "%s 승리 · 패배" % TEAM_NAMES[winner_team]
+		title.modulate = (TEAM_COLORS[winner_team] as Color).lerp(Color.WHITE, 0.4)
 	box.add_child(title)
+	var score_line := _label(26, HORIZONTAL_ALIGNMENT_CENTER)
+	score_line.text = "청팀 %d  :  %d 홍팀" % [team_score(0), team_score(1)]
+	box.add_child(score_line)
 	if new_best:
 		var nb := _label(20, HORIZONTAL_ALIGNMENT_CENTER)
 		nb.text = "최고 점수 갱신! %d점" % player.score
@@ -1009,19 +1091,19 @@ func _show_results(ranked: Array[Brawler], tie: bool, my_rank: int, new_best: bo
 		box.add_child(nb)
 
 	var grid := GridContainer.new()
-	grid.columns = 4
+	grid.columns = 5
 	grid.add_theme_constant_override("h_separation", 26)
 	grid.add_theme_constant_override("v_separation", 4)
 	box.add_child(grid)
-	for h: String in ["순위", "이름", "KO", "점수"]:
+	for h: String in ["순위", "팀", "이름", "KO", "점수"]:
 		var hl := _label(17, HORIZONTAL_ALIGNMENT_LEFT)
 		hl.text = h
 		hl.modulate = Color(0.8, 0.75, 0.65)
 		grid.add_child(hl)
 	for i in ranked.size():
 		var b: Brawler = ranked[i]
-		var col := Color(1.0, 0.95, 0.5) if b.is_player else b.data.aura_color.lerp(Color.WHITE, 0.5)
-		var cells := ["%d" % (i + 1), ("♛ " if i == 0 else "") + b.data.display_name, "%d" % b.ko_count, "%d" % b.score]
+		var col := Color(1.0, 0.95, 0.5) if b.is_player else b.team_color().lerp(Color.WHITE, 0.45)
+		var cells := ["%d" % (i + 1), TEAM_NAMES[b.team], ("MVP " if i == 0 else "") + b.data.display_name, "%d" % b.ko_count, "%d" % b.score]
 		for c: String in cells:
 			var l := _label(17, HORIZONTAL_ALIGNMENT_LEFT)
 			l.text = c
