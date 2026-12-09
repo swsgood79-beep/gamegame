@@ -3,7 +3,7 @@ extends Node3D
 ## 매치·환경·UI 총괄: 전통 광장 맵/조명/카메라, 캐릭터 스폰, 제한 시간, 낮→밤 전환, KO 점수·순위 HUD.
 
 ## 사각 광장의 반폭(x)·반깊이(z). 캐릭터는 이 안에서만 움직인다.
-const ARENA_HALF := Vector2(8.6, 6.6)
+const ARENA_HALF := Vector2(11.0, 6.6)  # 가로로 넓혀 두 팀 출발 진영 사이를 벌렸다
 const MATCH_TIME := 99.0
 const NIGHT_AT := 25.0
 const KO_POINTS := 100
@@ -12,8 +12,9 @@ const LEADER_BONUS := 50
 const TEAM_SIZE := 6
 const TEAM_NAMES := ["청팀", "홍팀"]
 const TEAM_COLORS := [Color(0.3, 0.6, 1.0), Color(1.0, 0.3, 0.25)]
-## 진형: 양 끝(x = ∓)에서 앞줄 3명·뒷줄 3명. 0번(플레이어)은 앞줄 가운데.
-const FORMATION := [Vector2(5.6, 0.0), Vector2(5.6, -3.4), Vector2(5.6, 3.4), Vector2(7.4, -1.7), Vector2(7.4, 1.7), Vector2(7.4, -4.6)]
+## 진형: 양 끝(x = ∓)에서 앞줄 3명·뒷줄 3명, 서로 2m 이상 떨어져 선다. 0번(플레이어)은 앞줄 가운데.
+## 두 팀 앞줄 사이는 약 15.6m.
+const FORMATION := [Vector2(7.8, 0.0), Vector2(7.8, -4.0), Vector2(7.8, 4.0), Vector2(9.9, -2.0), Vector2(9.9, 2.0), Vector2(9.9, -5.4)]
 const COUNTDOWN_FROM := 5
 const INTRO_TEAM_TIME := 2.6
 const INTRO_WIDE_TIME := 3.2
@@ -144,13 +145,13 @@ func _intro_camera() -> void:
 	if _intro_shot == 2:
 		var p := smoothstep(0.0, 1.0, minf(_intro_t / INTRO_WIDE_TIME, 1.0))
 		var a := lerpf(-0.95, 0.95, p)
-		var eye := Vector3(sin(a) * 17.0, lerpf(15.0, 12.5, sin(p * PI) * 0.6 + p * 0.4), cos(a) * 15.0)
+		var eye := Vector3(sin(a) * 21.0, lerpf(17.5, 14.5, sin(p * PI) * 0.6 + p * 0.4), cos(a) * 17.0)
 		camera.look_at_from_position(eye, Vector3(0.0, 0.0, 0.3))
 		return
 	var side := -1.0 if _intro_shot == 0 else 1.0
 	var p2 := smoothstep(0.0, 1.0, minf(_intro_t / INTRO_TEAM_TIME, 1.0))
 	var z := lerpf(-5.5, 5.0, p2) if _intro_shot == 0 else lerpf(5.0, -5.5, p2)
-	var x := side * 6.4
+	var x := side * 8.6
 	var eye2 := Vector3(x + side * 4.2, lerpf(10.5, 8.5, p2), z + 3.2)
 	camera.look_at_from_position(eye2, Vector3(x - side * 0.4, 0.0, z * 0.85))
 
@@ -405,8 +406,8 @@ func _build_arena() -> void:
 
 	# 가로등 (광장 둘레 + 성문 양옆)
 	var lamp_spots := [
-		Vector3(-10.3, 0, -6.6), Vector3(10.3, 0, -6.6), Vector3(-10.3, 0, 0.0), Vector3(10.3, 0, 0.0),
-		Vector3(-10.3, 0, 6.6), Vector3(10.3, 0, 6.6), Vector3(-3.0, 0, -10.2), Vector3(3.0, 0, -10.2),
+		Vector3(-12.7, 0, -6.6), Vector3(12.7, 0, -6.6), Vector3(-12.7, 0, 0.0), Vector3(12.7, 0, 0.0),
+		Vector3(-12.7, 0, 6.6), Vector3(12.7, 0, 6.6), Vector3(-3.0, 0, -10.2), Vector3(3.0, 0, -10.2),
 		Vector3(4.0, 0, 10.4), Vector3(-4.0, 0, 10.4),
 	]
 	for p: Vector3 in lamp_spots:
@@ -423,17 +424,17 @@ func _build_arena() -> void:
 		var line_m := StandardMaterial3D.new()
 		line_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		line_m.albedo_color = (TEAM_COLORS[t] as Color).lerp(Color.WHITE, 0.15)
-		var lx := (-1.0 if t == 0 else 1.0) * 4.7
+		var lx := (-1.0 if t == 0 else 1.0) * 6.6
 		_box(Vector3(0.14, 0.02, ARENA_HALF.y * 2.0 - 1.0), Vector3(lx, 0.005, 0.0), line_m, map)
-	_build_dummy(map, Vector3(-11.6, -0.35, -2.6))
-	_build_dummy(map, Vector3(-12.4, -0.35, 1.2))
-	_build_dummy(map, Vector3(-13.6, -0.35, -0.6))
-	_build_barrel(map, Vector3(11.6, -0.35, -5.8))
-	_build_barrel(map, Vector3(12.3, -0.35, -4.9))
-	_box(Vector3(0.7, 0.7, 0.7), Vector3(11.0, 0.0, -7.2), _mat_wood, map)
-	_box(Vector3(0.6, 0.6, 0.6), Vector3(11.1, 0.65, -7.2), _mat_wood, map)
-	_box(Vector3(2.0, 0.35, 1.0), Vector3(13.0, -0.15, 2.5), _mat_wood, map)   # 평상
-	var sign_post := _node(map, Vector3(-10.9, -0.35, 4.6), 0.3)
+	_build_dummy(map, Vector3(-14.0, -0.35, -2.6))
+	_build_dummy(map, Vector3(-14.8, -0.35, 1.2))
+	_build_dummy(map, Vector3(-16.0, -0.35, -0.6))
+	_build_barrel(map, Vector3(12.3, -0.35, -4.4))
+	_build_barrel(map, Vector3(12.9, -0.35, -3.6))
+	_box(Vector3(0.7, 0.7, 0.7), Vector3(12.0, 0.0, -7.6), _mat_wood, map)
+	_box(Vector3(0.6, 0.6, 0.6), Vector3(12.1, 0.65, -7.6), _mat_wood, map)
+	_box(Vector3(2.0, 0.35, 1.0), Vector3(14.2, -0.15, 2.5), _mat_wood, map)   # 평상
+	var sign_post := _node(map, Vector3(-13.2, -0.35, 4.6), 0.3)
 	_box(Vector3(0.14, 1.4, 0.14), Vector3(0.0, 0.7, 0.0), _mat_wood, sign_post)
 	_box(Vector3(0.9, 0.22, 0.06), Vector3(0.2, 1.2, 0.0), _mat_wood, sign_post)
 	_build_fence(map, Vector3(-17.0, -0.35, 8.4), Vector3(-6.0, -0.35, 8.4))

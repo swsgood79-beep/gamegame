@@ -29,7 +29,7 @@ Godot 4.3 이상 → `Import` → 이 폴더의 `project.godot` → F5. 제목 �
 - `scripts/Brawler.gd` — CharacterBody3D. 플레이어 입력/AI, 전조(`TelegraphZone`) → `_perform_strike()`(거리 + 각도 판정) → `apply_hit()`(피해·넉백·피격 플래시) → KO → 2초 뒤 `respawn()`(1.6초 무적, 깜빡임).
   노드: `CollisionShape3D`, `Rig`(BodyMesh/HeadMesh/CrestMesh/WeaponNode/TelegraphZone), `AuraRing`, `HPBar`, `NameLabel`, `LeaderMarker`. 모두 `_build_visuals()`가 코드로 만들고, `apply_data()`로 다시 만들 수 있다.
 - `scripts/PixelTex.gd` — 돌 타일·벽돌·나무·기와·흙·잔디·창살·오라 링 텍스처를 Image로 생성(nearest 필터, 월드 트라이플래너).
-- `scripts/ArenaController.gd` — 맵(사각 광장 `ARENA_HALF`, 벽돌 성벽·여장, 성문 + 문루, 목조 건물, 가로등 10개·석등 4기·홍등 2개, 소품), 조명/카메라, 6 대 6 팀 스폰(양 끝 진형 `FORMATION`, 출발선), 5초 카운트다운 후 "돌격!", 99초 타이머, 25초 이하 밤 전환 Tween(안개·반딧불 포함), 점수·왕관·HUD, 히트스톱(`Engine.time_scale`), 카메라 흔들림, 데미지 숫자.
+- `scripts/ArenaController.gd` — 맵(사각 광장 `ARENA_HALF`, 벽돌 성벽·여장, 성문 + 문루, 목조 건물, 가로등 10개·석등 4기·홍등 2개, 소품), 조명/카메라, 6 대 6 팀 스폰(가로로 넓힌 광장 ±11m 양 끝 진형 `FORMATION`, 팀원 간격 2m 이상, 두 팀 앞줄 사이 약 15.6m, 출발선), 5초 카운트다운 후 "돌격!", 99초 타이머, 25초 이하 밤 전환 Tween(안개·반딧불 포함), 점수·왕관·HUD, 히트스톱(`Engine.time_scale`), 카메라 흔들림, 데미지 숫자.
 
 ## 규칙 (현재 수치)
 - 팀전: 청팀(플레이어 팀) 6명은 서쪽 끝, 홍팀 6명은 동쪽 끝에서 대기 → 항공 연출(청팀 진영을 위에서 쭉 훑기 → 광장 전체 무빙샷 → 홍팀 진영 훑기, J·클릭·Enter로 건너뛰기) 뒤 내 캐릭터 시점에서 5 4 3 2 1 → "돌격!"으로 모두 가운데 광장으로 달려든다. 같은 팀은 서로 맞지 않고(`Brawler.team`), 발밑 링·이름표·체력바가 팀 색. 리스폰은 자기 진영 쪽. 팀원 점수 합이 높은 팀 승리(같으면 KO 합).
