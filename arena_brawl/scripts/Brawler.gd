@@ -537,7 +537,7 @@ func _process(delta: float) -> void:
 	leader_marker.visible = is_leader and alive
 	if leader_marker.visible:
 		leader_marker.rotate_y(delta * 2.0)
-		leader_marker.position.y = 2.75 + sin(t * 3.0) * 0.06
+		leader_marker.position.y = 2.65 + sin(t * 3.0) * 0.06
 
 	_flash = maxf(_flash - delta * 8.0, 0.0)
 	for m: StandardMaterial3D in _flash_mats:
@@ -764,7 +764,7 @@ func _build_visuals() -> void:
 	# 체력바 (카메라를 향하도록 _process에서 회전)
 	hp_bar = Node3D.new()
 	hp_bar.name = "HPBar"
-	hp_bar.position.y = 2.1
+	hp_bar.position.y = 2.0
 	_add_visual(hp_bar)
 	var bg_quad := QuadMesh.new()
 	bg_quad.size = Vector2(1.0, 0.14)
@@ -790,13 +790,13 @@ func _build_visuals() -> void:
 	name_label.outline_size = 10
 	name_label.pixel_size = 0.006
 	name_label.modulate = data.aura_color.lerp(Color.WHITE, 0.5)
-	name_label.position.y = 2.35
+	name_label.position.y = 2.25
 	_add_visual(name_label)
 
 	# 1위 왕관 (블록)
 	leader_marker = Node3D.new()
 	leader_marker.name = "LeaderMarker"
-	leader_marker.position.y = 2.75
+	leader_marker.position.y = 2.65
 	_add_visual(leader_marker)
 	var gold := _mat(Color(1.0, 0.8, 0.2), 0.3)
 	gold.metallic = 0.7
@@ -810,47 +810,44 @@ func _build_visuals() -> void:
 	leader_marker.visible = false
 
 
-## 블록 캐릭터(약 3등신): 정육면체 머리 + 도트 얼굴, 머리카락 블록, 짧은 상자 몸통·팔다리. -Z가 앞.
+## 블록 캐릭터(약 3등신): 상자마다 스킨 아틀라스(PixelTex.skin) 그림을 붙인다.
+## 머리 위에는 조금 큰 머리카락 덧층(투명 바탕)을 씌워 앞머리·옆머리 모양을 낸다. -Z가 앞.
 func _build_voxel_body() -> void:
-	var outfit := _plastic(data.outfit_color, true)
-	var skin := _plastic(CHIBI_SKIN, true)
+	var tex := PixelTex.skin(CHIBI_SKIN, data.hair_color, data.outfit_color, data.trim_color, data.aura_color,
+		data.weapon_kind == "greatsword" or data.weapon_kind == "spear",
+		data.headgear == "helmet", data.headgear == "topknot")
+	var body_m := _skin_material(tex, false)
+	var hair_m := _skin_material(tex, true)
 	var hair := _plastic(data.hair_color)
-	var pants := _plastic(data.trim_color.darkened(0.3))
-	var shoe := _plastic(Color(0.17, 0.11, 0.09))
-	var style := "armor" if data.headgear == "helmet" else "robe"
-	var angry := data.weapon_kind == "greatsword" or data.weapon_kind == "spear"
 
 	_body_root = Node3D.new()
 	_body_root.name = "Body"
 	rig.add_child(_body_root)
 
-	_leg_l = _chibi_leg(-1.0, pants, shoe)
-	_leg_r = _chibi_leg(1.0, pants, shoe)
+	_leg_l = _limb_pivot(Vector3(-0.125, 0.4375, 0.0))
+	_skin_box(_leg_l, Vector3i(8, 14, 8), Vector2i(0, 32), body_m, Vector3(0.0, -0.21875, 0.0))
+	_leg_r = _limb_pivot(Vector3(0.125, 0.4375, 0.0))
+	_skin_box(_leg_r, Vector3i(8, 14, 8), Vector2i(0, 32), body_m, Vector3(0.0, -0.21875, 0.0))
 
-	# 몸통 상자 + 옷 자락 + 앞면 옷 그림
-	_part(_body_root, Vector3(0.5, 0.12, 0.32), outfit, Vector3(0.0, 0.53, 0.0))
-	var torso := _part(_body_root, Vector3(0.46, 0.5, 0.28), outfit, Vector3(0.0, 0.78, 0.0))
+	var torso := _skin_box(_body_root, Vector3i(16, 16, 8), Vector2i(32, 32), body_m, Vector3(0.0, 0.6875, 0.0))
 	torso.name = "BodyMesh"
-	_decal_quad(_body_root, Vector2(0.46, 0.5), PixelTex.torso(data.outfit_color, data.trim_color, style), Vector3(0.0, 0.78, -0.142))
 
-	_arm_l = _chibi_arm(-1.0, outfit, skin)
-	_arm_r = _chibi_arm(1.0, outfit, skin)
+	_arm_l = _limb_pivot(Vector3(-0.34375, 0.9, 0.0))
+	_skin_box(_arm_l, Vector3i(6, 16, 6), Vector2i(80, 32), body_m, Vector3(0.0, -0.22, 0.0))
+	_arm_r = _limb_pivot(Vector3(0.34375, 0.9, 0.0))
+	_skin_box(_arm_r, Vector3i(6, 16, 6), Vector2i(80, 32), body_m, Vector3(0.0, -0.22, 0.0))
 
-	# 큰 정육면체 머리 + 도트 얼굴 + 머리카락 블록
 	var head := Node3D.new()
 	head.name = "HeadMesh"
-	head.position.y = 1.3
+	head.position.y = 1.1875
 	_body_root.add_child(head)
-	_part(head, Vector3(0.5, 0.5, 0.46), skin, Vector3.ZERO)
-	_decal_quad(head, Vector2(0.5, 0.5), PixelTex.cube_face(CHIBI_SKIN, data.hair_color, angry), Vector3(0.0, 0.0, -0.232))
-	_part(head, Vector3(0.55, 0.08, 0.51), hair, Vector3(0.0, 0.28, 0.0))
-	_part(head, Vector3(0.55, 0.48, 0.07), hair, Vector3(0.0, 0.02, 0.255))
-	_part(head, Vector3(0.04, 0.3, 0.51), hair, Vector3(0.27, 0.1, 0.0))
-	_part(head, Vector3(0.04, 0.3, 0.51), hair, Vector3(-0.27, 0.1, 0.0))
+	_skin_box(head, Vector3i(16, 16, 16), Vector2i(0, 0), body_m, Vector3.ZERO)
+	var hair_over := _skin_box(head, Vector3i(16, 16, 16), Vector2i(64, 0), hair_m, Vector3.ZERO)
+	hair_over.scale = Vector3.ONE * (17.0 / 16.0)
 
 	var crest := Node3D.new()
 	crest.name = "CrestMesh"
-	crest.position.y = 0.04
+	crest.position.y = -0.01
 	crest.scale = Vector3(1.05, 1.0, 1.05)
 	head.add_child(crest)
 	var trim := _plastic(data.trim_color)
@@ -877,36 +874,66 @@ func _build_voxel_body() -> void:
 			_part(crest, Vector3(0.38, 0.035, 0.035), aura_m, Vector3(0.0, 0.34, 0.05))
 
 
-## 앞면에 붙이는 도트 그림(얼굴·옷). 픽셀이 번지지 않게 nearest 필터.
-func _decal_quad(parent: Node3D, size: Vector2, tex: Texture2D, pos: Vector3) -> MeshInstance3D:
-	var q := QuadMesh.new()
-	q.size = size
+func _limb_pivot(pos: Vector3) -> Node3D:
+	var p := Node3D.new()
+	p.position = pos
+	_body_root.add_child(p)
+	return p
+
+
+## 스킨 재질. overlay = 머리카락 덧층(투명 픽셀은 잘라낸다).
+func _skin_material(tex: Texture2D, overlay: bool) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = tex
-	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
 	m.roughness = 0.8
-	var mi := _mesh(parent, q, m, pos)
-	mi.rotation.y = PI
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	return mi
+	if overlay:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+		m.alpha_scissor_threshold = 0.5
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.emission_enabled = true
+	m.emission = Color.WHITE
+	m.emission_energy_multiplier = 0.0
+	_flash_mats.append(m)
+	return m
 
 
-func _chibi_leg(side: float, pants: Material, shoe: Material) -> Node3D:
-	var p := Node3D.new()
-	p.position = Vector3(side * 0.12, 0.5, 0.0)
-	_body_root.add_child(p)
-	_part(p, Vector3(0.2, 0.42, 0.24), pants, Vector3(0.0, -0.21, 0.0))
-	_part(p, Vector3(0.21, 0.09, 0.27), shoe, Vector3(0.0, -0.455, -0.015))
-	return p
+static var _skin_box_cache := {}
 
-
-func _chibi_arm(side: float, sleeve: Material, hand_m: Material) -> Node3D:
-	var p := Node3D.new()
-	p.position = Vector3(side * 0.3, 0.98, 0.0)
-	_body_root.add_child(p)
-	_part(p, Vector3(0.14, 0.38, 0.15), sleeve, Vector3(0.0, -0.17, 0.0))
-	_part(p, Vector3(0.13, 0.1, 0.14), hand_m, Vector3(0.0, -0.41, 0.0))
-	return p
+## 픽셀 크기 상자. 아틀라스 (origin)에 펼친 그림을 면마다 붙인다(PixelTex.box_regions 배치).
+func _skin_box(parent: Node3D, px: Vector3i, origin: Vector2i, mat: Material, pos: Vector3) -> MeshInstance3D:
+	var key := "%s_%s" % [px, origin]
+	if not _skin_box_cache.has(key):
+		var hx := px.x / 64.0
+		var hy := px.y / 64.0
+		var hz := px.z / 64.0
+		var rg := PixelTex.box_regions(origin.x, origin.y, px.x, px.y, px.z)
+		# [왼쪽 위, 오른쪽 위, 오른쪽 아래, 왼쪽 아래] (바깥에서 본 모서리), 법선, 그림 영역
+		var faces := [
+			[Vector3(hx, hy, -hz), Vector3(-hx, hy, -hz), Vector3(-hx, -hy, -hz), Vector3(hx, -hy, -hz), Vector3(0, 0, -1), rg["front"]],
+			[Vector3(-hx, hy, hz), Vector3(hx, hy, hz), Vector3(hx, -hy, hz), Vector3(-hx, -hy, hz), Vector3(0, 0, 1), rg["back"]],
+			[Vector3(hx, hy, hz), Vector3(hx, hy, -hz), Vector3(hx, -hy, -hz), Vector3(hx, -hy, hz), Vector3(1, 0, 0), rg["px"]],
+			[Vector3(-hx, hy, -hz), Vector3(-hx, hy, hz), Vector3(-hx, -hy, hz), Vector3(-hx, -hy, -hz), Vector3(-1, 0, 0), rg["nx"]],
+			[Vector3(hx, hy, hz), Vector3(-hx, hy, hz), Vector3(-hx, hy, -hz), Vector3(hx, hy, -hz), Vector3(0, 1, 0), rg["top"]],
+			[Vector3(hx, -hy, -hz), Vector3(-hx, -hy, -hz), Vector3(-hx, -hy, hz), Vector3(hx, -hy, hz), Vector3(0, -1, 0), rg["bottom"]],
+		]
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for fc: Array in faces:
+			var r: Rect2i = fc[5]
+			var u0 := r.position.x / 128.0
+			var u1 := r.end.x / 128.0
+			var v0 := r.position.y / 128.0
+			var v1 := r.end.y / 128.0
+			var corners := [fc[0], fc[1], fc[2], fc[3]]
+			var uvs := [Vector2(u0, v0), Vector2(u1, v0), Vector2(u1, v1), Vector2(u0, v1)]
+			# Godot는 시계 방향이 앞면: 왼위 → 오른위 → 오른아래, 왼위 → 오른아래 → 왼아래
+			for i: int in [0, 1, 2, 0, 2, 3]:
+				st.set_normal(fc[4])
+				st.set_uv(uvs[i])
+				st.add_vertex(corners[i])
+		_skin_box_cache[key] = st.commit()
+	return _mesh(parent, _skin_box_cache[key], mat, pos)
 
 
 ## 모서리가 둥근 상자. 각 면을 격자로 나눈 뒤 안쪽 상자 + 반지름으로 밀어낸다(같은 크기는 캐시).
@@ -1005,7 +1032,7 @@ static func _arc_mesh(r: float, h: float, arc: float, segs: int) -> ArrayMesh:
 func _build_weapon() -> Node3D:
 	var pivot := Node3D.new()
 	pivot.name = "WeaponNode"
-	pivot.position = Vector3(0.34, 0.58, -0.12)
+	pivot.position = Vector3(0.34, 0.48, -0.12)
 	var blade := _mat(Color(0.85, 0.87, 0.9), 0.25)
 	blade.metallic = 0.7
 	blade.emission_enabled = true
@@ -1015,7 +1042,7 @@ func _build_weapon() -> Node3D:
 	var wood_m := _mat(Color(0.45, 0.28, 0.15))
 	match data.weapon_kind:
 		"spear":
-			pivot.position = Vector3(0.34, 0.66, 0.3)
+			pivot.position = Vector3(0.34, 0.56, 0.3)
 			_part(pivot, Vector3(0.07, 0.07, 2.6), wood_m, Vector3(0.0, 0.0, -0.9))
 			var tip := _part(pivot, Vector3(0.2, 0.04, 0.2), blade, Vector3(0.0, 0.0, -2.28))
 			tip.rotation.y = PI * 0.25
