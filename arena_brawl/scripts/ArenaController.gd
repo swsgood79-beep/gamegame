@@ -122,12 +122,15 @@ func _update_camera(delta: float) -> void:
 		target.y = 0.0
 		_cam_focus = _cam_focus.lerp(target, 1.0 - exp(-delta * 5.0))
 	if _intro_shot >= 0:
-		# 자기 팀 등 뒤 낮은 곳에서 건너편 적 진영을 바라보며 천천히 밀고 들어가는 컷
+		# 항공 컷: 그 팀 진영 위 높은 곳에서 내려다보며 드론처럼 천천히 돌아 내려온다
 		_intro_t += delta
 		var side := -1.0 if _intro_shot == 0 else 1.0
-		var push := minf(_intro_t / 1.6, 1.0)
-		var eye := Vector3(side * (13.2 - 1.4 * push), 3.6 - 0.4 * push, 2.4 - 0.6 * push)
-		camera.look_at_from_position(eye, Vector3(-side * 1.5, 0.9, -0.3))
+		var p := smoothstep(0.0, 1.0, minf(_intro_t / 1.6, 1.0))
+		var c := Vector3(side * 6.2, 0.0, 0.0)
+		var a := lerpf(1.05, 0.55, p)
+		var r := lerpf(8.5, 7.0, p)
+		var eye := c + Vector3(side * r * cos(a), lerpf(12.5, 9.5, p), r * sin(a))
+		camera.look_at_from_position(eye, c + Vector3(-side * 0.6, 0.0, 1.6))
 	else:
 		camera.look_at_from_position(_cam_focus + CAM_OFFSET, _cam_focus + CAM_LOOK)
 		if _blend > 0.0:
@@ -825,13 +828,9 @@ func _spawn_damage_text(pos: Vector3, text: String, color: Color) -> void:
 func _start_countdown() -> void:
 	Sfx.music("")
 	for n in range(COUNTDOWN_FROM, 0, -1):
-		# 5·4 = 청팀 진영 시점, 3·2 = 홍팀 진영 시점, 1 = 내 캐릭터로 돌아오기
+		# 5·4 = 청팀 진영 항공 시점, 3·2 = 홍팀 진영 항공 시점, 1 = 내 캐릭터로 돌아오기
 		var shot := 0 if n > 3 else (1 if n > 1 else -1)
 		if shot != _intro_shot:
-			# 가까운 컷에서는 머리 위 이름·체력바가 화면을 가리므로 숨긴다
-			for b: Brawler in fighters:
-				b.hp_bar.visible = shot < 0
-				b.name_label.visible = shot < 0
 			if shot < 0:
 				_blend_from = camera.global_transform
 				_blend = 1.0
@@ -985,7 +984,7 @@ func _show_team_card(team: int) -> void:
 	var band := ColorRect.new()
 	band.color = Color(col.r * 0.35, col.g * 0.35, col.b * 0.35, 0.78)
 	band.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_anchor(band, 0, 1, 1, 1, 0, -230, 0, -120)
+	_anchor(band, 0, 1, 1, 1, 0, -150, 0, -40)
 	_ui_root.add_child(band)
 	var edge := ColorRect.new()
 	edge.color = col.lerp(Color.WHITE, 0.2)
